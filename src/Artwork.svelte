@@ -2,26 +2,21 @@
   export let sources: string[];
   export let kind: "cover" | "thumbnail" | "mini" | "card";
   export let pixel = false;
+  export let sampleCover: ((data: Uint8ClampedArray) => void) | undefined =
+    undefined;
   let index = 0;
   $: identity = JSON.stringify(sources);
   $: if (identity) index = 0;
   function loaded(img: HTMLImageElement) {
-    if ((!pixel && kind !== "cover") || img.src.startsWith("blob:")) return;
+    if ((!pixel && !sampleCover) || img.src.startsWith("blob:")) return;
     const c = document.createElement("canvas");
     const size = { cover: 96, mini: 22, thumbnail: 19, card: 64 }[kind];
     c.width = c.height = pixel ? size : 32;
     const g = c.getContext("2d");
     if (!g) return;
     g.drawImage(img, 0, 0, c.width, c.height);
-    if (kind === "cover") {
-      const d = g.getImageData(0, 0, c.width, c.height).data;
-      const rgb = [0, 1, 2].map((k) => {
-        let sum = 0;
-        for (let i = k; i < d.length; i += 4) sum += d[i];
-        return Math.round((sum * 4) / d.length);
-      });
-      document.body.style.setProperty("--glow", rgb.join(","));
-    }
+    if (sampleCover && img.isConnected)
+      sampleCover(g.getImageData(0, 0, c.width, c.height).data);
     if (pixel && img.naturalWidth > size)
       c.toBlob((blob) => {
         if (!blob || !img.isConnected) return;

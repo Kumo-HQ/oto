@@ -13,6 +13,14 @@
   import Lyrics from "./Lyrics.svelte";
   import Library from "./Library.svelte";
   let browser: Library;
+  import Atmosphere from "./Atmosphere.svelte";
+  import { extractPalette, fallback } from "./atmosphere";
+  let palette = fallback;
+  let atmosphere = localStorage.getItem("oto.atmosphere") !== "off";
+  $: localStorage.setItem("oto.atmosphere", atmosphere ? "on" : "off");
+  function sampleCover(pixels: Uint8ClampedArray) {
+    palette = extractPalette(pixels);
+  }
   import Disc from "./Disc.svelte";
   import Pager from "./Pager.svelte";
   import Artwork from "./Artwork.svelte";
@@ -369,6 +377,12 @@
     (error = "Audio unavailable. Check the stream or choose another song.")}
 ></audio>
 
+{#if atmosphere}<Atmosphere
+    {playing}
+    {palette}
+    track={song.id}
+    {analyser}
+  />{/if}
 <aside class:compact id="sidebar" aria-label="Oto navigation">
   <div class="brand">
     <img src="/oto.png" alt="Oto" /><span aria-hidden="true">Oto</span>
@@ -547,111 +561,157 @@
             </div>
           </div>
         {:else if page === "Settings"}
-          <div class="form">
-            <h2>Navidrome</h2>
-
-            {#if media}
-              <p>
-                Connected as {user} with {apiKey ? "an API key" : "a password"}.
-              </p>
-              <p>
-                {remember
-                  ? "Automatic sign-in is on. Signing out removes the saved login from Windows Credential Manager."
-                  : "Connected for this session only."}
-              </p>
-              <button class="gold" onclick={signOut}>Sign out</button>
-            {:else}
-              {#if retry}<div class="row">
-                  <button disabled={busy} onclick={() => connect(true)}>
-                    Retry saved login
-                  </button><button disabled={busy} onclick={signOut}>
-                    Forget saved login
-                  </button>
-                </div>{/if}
-              <form
-                onsubmit={(e) => {
-                  e.preventDefault();
-                  connect();
-                }}
-              >
-                <fieldset disabled={busy} style="padding:0;border:0;margin:0">
-                  <div class="row tabs" style="margin-top:14px">
-                    <button
-                      type="button"
-                      class:active={!apiKey}
-                      aria-pressed={!apiKey}
-                      onclick={() => {
-                        if (!apiKey) return;
-                        apiKey = false;
-                        password = "";
-                      }}
-                    >
-                      Password
-                    </button>
-                    <button
-                      type="button"
-                      style="flex:1"
-                      class:active={apiKey}
-                      aria-pressed={apiKey}
-                      onclick={() => {
-                        if (apiKey) return;
-                        apiKey = true;
-                        password = "";
-                      }}
-                    >
-                      API key
-                    </button>
+          <div class="preferences">
+            <div
+              class="connection form"
+              role="group"
+              aria-labelledby="connection-title"
+            >
+              <h2 id="connection-title">Connection</h2>
+              {#if media}
+                <div class="account">
+                  <div>
+                    <strong><i></i> Navidrome</strong>
+                    <p>
+                      Signed in as {user} · {apiKey ? "API key" : "Password"}
+                    </p>
                   </div>
-                  <label>
-                    Server URL<input
-                      type="url"
-                      required
-                      placeholder="https://music.example.com"
-                      bind:value={url}
-                    />
-                  </label>
-                  <div class="layers">
-                    {#key apiKey}<div
-                        class="row"
-                        in:dissolve={true}
-                        out:dissolve={false}
+                  <button
+                    onclick={signOut}
+                    title="Sign out and remove this PC’s saved login"
+                  >
+                    Sign out
+                  </button>
+                </div>
+                <p class="hint">
+                  {remember
+                    ? "Automatic sign-in is on. Signing out removes the saved login from this PC."
+                    : "Connected for this session only."}
+                </p>
+              {:else}
+                {#if retry}<div class="row">
+                    <button disabled={busy} onclick={() => connect(true)}>
+                      Retry saved login
+                    </button><button disabled={busy} onclick={signOut}>
+                      Forget saved login
+                    </button>
+                  </div>{/if}
+                <form
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    connect();
+                  }}
+                >
+                  <fieldset disabled={busy} style="padding:0;border:0;margin:0">
+                    <div class="row tabs" style="margin-top:14px">
+                      <button
+                        type="button"
+                        class:active={!apiKey}
+                        aria-pressed={!apiKey}
+                        onclick={() => {
+                          if (!apiKey) return;
+                          apiKey = false;
+                          password = "";
+                        }}
                       >
-                        {#if !apiKey}<label>
-                            Username<input
-                              autocomplete="username"
+                        Password
+                      </button>
+                      <button
+                        type="button"
+                        style="flex:1"
+                        class:active={apiKey}
+                        aria-pressed={apiKey}
+                        onclick={() => {
+                          if (apiKey) return;
+                          apiKey = true;
+                          password = "";
+                        }}
+                      >
+                        API key
+                      </button>
+                    </div>
+                    <label>
+                      Server URL<input
+                        type="url"
+                        required
+                        placeholder="https://music.example.com"
+                        bind:value={url}
+                      />
+                    </label>
+                    <div class="layers">
+                      {#key apiKey}<div
+                          class="row"
+                          in:dissolve={true}
+                          out:dissolve={false}
+                        >
+                          {#if !apiKey}<label>
+                              Username<input
+                                autocomplete="username"
+                                required
+                                bind:value={user}
+                              />
+                            </label>{/if}
+                          <label>
+                            {apiKey ? "Navidrome API key" : "Password"}<input
                               required
-                              bind:value={user}
+                              type="password"
+                              autocomplete={apiKey ? "off" : "current-password"}
+                              bind:value={password}
                             />
-                          </label>{/if}
-                        <label>
-                          {apiKey ? "Navidrome API key" : "Password"}<input
-                            required
-                            type="password"
-                            autocomplete={apiKey ? "off" : "current-password"}
-                            bind:value={password}
-                          />
-                        </label>
-                      </div>{/key}
-                  </div>
-                  <label>
-                    <input type="checkbox" bind:checked={remember} /> Keep me signed
-                    in on this PC
-                  </label>
-                  <p>
-                    {remember
-                      ? "Windows Credential Manager stores your login. "
-                      : ""}Use HTTPS for remote servers.
-                  </p>
-                  <button class="gold" disabled={busy}>
-                    {busy ? "Connecting…" : "Connect and sync"}
-                  </button>
-                </fieldset>
-              </form>{/if}
-            <label>
-              <input type="checkbox" bind:checked={pixel} /> Pixelate artwork
-            </label>
-            <p>
-              Closing this window hides Oto in the system tray. Right-click its
+                          </label>
+                        </div>{/key}
+                    </div>
+                    <label>
+                      <input type="checkbox" bind:checked={remember} /> Keep me signed
+                      in on this PC
+                    </label>
+                    <p>
+                      {remember
+                        ? "Windows Credential Manager stores your login. "
+                        : ""}Use HTTPS for remote servers.
+                    </p>
+                    <button class="gold" disabled={busy}>
+                      {busy ? "Connecting…" : "Connect and sync"}
+                    </button>
+                  </fieldset>
+                </form>{/if}
+            </div>
+            <div
+              class="appearance"
+              class:first={!!media}
+              role="group"
+              aria-labelledby="appearance-title"
+            >
+              <h2 id="appearance-title">Appearance</h2>
+              <div class="effects">
+                <button
+                  type="button"
+                  class="effect"
+                  aria-pressed={atmosphere}
+                  aria-label="Dynamic atmosphere"
+                  onclick={() => (atmosphere = !atmosphere)}
+                >
+                  <Icon name="atmosphere" size={36} /><strong>
+                    Dynamic atmosphere
+                  </strong>
+                  <span>{atmosphere ? "On" : "Off"}</span>
+                </button>
+                <button
+                  type="button"
+                  class="effect"
+                  aria-pressed={pixel}
+                  aria-label="Pixelate artwork"
+                  onclick={() => (pixel = !pixel)}
+                >
+                  <Icon name="artwork" size={36} /><strong>
+                    Pixelate artwork
+                  </strong>
+                  <span>{pixel ? "On" : "Off"}</span>
+                </button>
+              </div>
+            </div>
+            <p class="hint tray-hint">
+              Closing the window keeps Oto in the system tray. Right-click the
               cassette to quit.
             </p>
           </div>
@@ -775,7 +835,7 @@
       title="Go to Now Playing"
       onclick={() => go("Now Playing")}
     >
-      <Artwork sources={cover} kind="mini" {pixel} />
+      <Artwork sources={cover} kind="mini" {pixel} {sampleCover} />
       <span><strong>{song.title}</strong><small>{song.artist}</small></span>
     </button>
     <button title="Shuffle" class:lit={shuffled} onclick={flip}>

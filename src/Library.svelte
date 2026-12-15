@@ -162,7 +162,12 @@
             <button class="card" title={group.name} onclick={() => open(group)}>
               <div class="portrait">
                 {#if view === "Albums"}
-                  <DiscFace><Artwork {pixel} kind="card" {sources} /></DiscFace>
+                  <div class="disc-tray" aria-hidden="true">
+                    <DiscFace><div class="foil"></div></DiscFace>
+                  </div>
+                  <div class="jewel">
+                    <Artwork {pixel} kind="card" {sources} />
+                  </div>
                 {:else}
                   <Artwork {pixel} kind="card" {sources} />
                 {/if}
@@ -242,26 +247,136 @@
   .cards .card {
     text-align: center;
   }
-  .cards:not(.artists) .portrait {
-    width: 92%;
-    margin-inline: auto;
-  }
-  .cards:not(.artists) .portrait :global(img) {
-    transition: transform 420ms ease;
-  }
+
   .card:is(:hover, :focus-visible) {
     border-color: #ffbd635c;
     background: #ffb2600d;
   }
-  .cards:not(.artists) .card:is(:hover, :focus-visible) .portrait :global(img) {
-    transform: rotate(12deg);
+  .cards:not(.artists) .portrait {
+    position: relative;
+    aspect-ratio: 1.18;
+    isolation: isolate;
+  }
+  .jewel,
+  .disc-tray {
+    position: absolute;
+    aspect-ratio: 1;
+    transition: transform 480ms cubic-bezier(0.18, 0.75, 0.2, 1);
+  }
+  .jewel {
+    width: 81%;
+    top: 2%;
+    left: 7%;
+    background: #181521;
+    padding: 3% 2% 3% 8%;
+    border-radius: 4px;
+    box-shadow:
+      inset 0 0 0 1px #fff7ea82,
+      inset 0 0 0 3px #ab9daa44,
+      0 5px 10px #10081788;
+  }
+  .jewel :global(img.card) {
+    width: 100%;
+    height: 100%;
+    border-radius: 1px;
+  }
+  .jewel::before,
+  .jewel::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+  }
+  .jewel::before {
+    left: 1%;
+    top: 2%;
+    bottom: 2%;
+    width: 7%;
+    border-right: 1px solid #fff3df66;
+    background: repeating-linear-gradient(
+      90deg,
+      #453e49 0 1px,
+      #1b1920 1px 3px
+    );
+  }
+  .jewel::after {
+    inset: 0;
+    border-radius: 4px;
+    background: linear-gradient(
+      120deg,
+      #fff2 0%,
+      transparent 22% 32%,
+      #fff1 33% 38%,
+      transparent 39% 75%,
+      #fff2
+    );
+    border-block: 2px solid #ffffff35;
+  }
+  .disc-tray {
+    width: 74%;
+    left: 20%;
+    top: 6%;
+    transform: rotate(-12deg);
+  }
+  .foil {
+    aspect-ratio: 1;
+    border-radius: 50%;
+    mask-image: radial-gradient(
+      circle closest-side,
+      transparent 8%,
+      black 8.5%
+    );
+    background:
+      radial-gradient(
+        circle closest-side,
+        transparent 18%,
+        #493549 19% 31%,
+        #f8cd95 32% 33%,
+        transparent 34% 90%,
+        #ffffff5c 91%,
+        transparent 92%
+      ),
+      repeating-radial-gradient(circle, #fff1 0 1px, transparent 1px 3px),
+      conic-gradient(
+        #645770,
+        #98d4e4,
+        #ffdfae,
+        #94738f,
+        #6e5877,
+        #fcd8db,
+        #b1dcd9,
+        #81718d,
+        #645770
+      );
+  }
+  .card:is(:hover, :focus-visible) .disc-tray {
+    transform: translateX(13%) rotate(42deg);
+  }
+  .card:is(:hover, :focus-visible) .jewel {
+    transform: translateX(-12%) scale(0.91) perspective(480px) rotateY(-29deg);
+    transform-origin: left center;
+  }
+  .artists .portrait {
+    overflow: hidden;
+    transition: box-shadow 290ms;
+  }
+  .artists .portrait :global(img) {
+    transition: transform 480ms ease;
+  }
+  .artists .card:is(:hover, :focus-visible) .portrait {
+    box-shadow:
+      0 0 0 2px #ffc283a8,
+      0 4px 21px #ff934a35;
+  }
+  .artists .card:is(:hover, :focus-visible) .portrait :global(img) {
+    transform: scale(1.08);
   }
   @media (prefers-reduced-motion: reduce) {
-    .cards:not(.artists)
-      .card:is(:hover, :focus-visible)
-      .portrait
-      :global(img) {
+    .card:is(:hover, :focus-visible) .jewel,
+    .artists .card:is(:hover, :focus-visible) .portrait :global(img) {
       transform: none;
+    }
+    .card:is(:hover, :focus-visible) .disc-tray {
+      transform: rotate(-12deg);
     }
   }
   .artists .portrait {
