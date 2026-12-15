@@ -1,0 +1,812 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { invoke, isTauri } from "@tauri-apps/api/core";
+  import { fade } from "svelte/transition";
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  function dissolve(node: Element, enter: boolean) {
+    const duration = enter ? 175 : 95;
+    return fade(node, {
+      duration: reduced.matches ? 0 : duration,
+      delay: enter && !reduced.matches ? 45 : 0,
+    });
+  }
+  import Lyrics from "./Lyrics.svelte";
+  import Library from "./Library.svelte";
+  let browser: Library;
+  import Disc from "./Disc.svelte";
+  import Pager from "./Pager.svelte";
+  import Artwork from "./Artwork.svelte";
+  import { albumCovers, artwork } from "./artwork";
+  import Icon from "./Icon.svelte";
+  import { shuffle, parseLyrics, stamp, demoAudio, type Track } from "./music";
+  import "./style.css";
+  const demo: Track = {
+    title: "Midnight Rain",
+    artist: "Oto",
+    album: "Night Sessions",
+    id: "demo",
+    duration: 24,
+  };
+  const sample =
+    "[00:00.00]Streetlights blur into gold\n[00:04.00]A train slips out of sight\n[00:08.00]Rain taps on the glass\n[00:12.00]We drift through the city lights\n[00:16.00]Every window holds a star\n[00:20.00]And the night is ours";
+  let page = "Now Playing",
+    tab = "Lyrics",
+    query = "",
+    url = localStorage.server || "",
+    user = localStorage.user || "",
+    password = "",
+    apiKey = false,
+    remember = true,
+    retry = false,
+    media = "",
+    scope = "demo:",
+    busy = false,
+    error = "";
+  let library = [demo],
+    queue = [demo],
+    original = [demo],
+    song = demo,
+    pos = 0,
+    shuffled = false,
+    repeat = false;
+  let audio: HTMLAudioElement,
+    time = 0,
+    playing = false,
+    volume = 0.55,
+    loop = "",
+    canvas: HTMLCanvasElement;
+  let ctx: AudioContext,
+    analyser: AnalyserNode,
+    frame = 0;
+  $: covers = albumCovers(library);
+  $: cover = artwork(media, song, covers);
+  let editing = false;
+  let source = sample,
+    draft = sample,
+    revision = 0,
+    offset = 0,
+    pixel = localStorage.getItem("oto.pixel") !== "off";
+  $: localStorage.setItem("oto.pixel", pixel ? "on" : "off");
+  let tags: Record<string, string[]> = {},
+    presets: Record<string, string> = {},
+    preset = "";
+  const queueSize = 20;
+  let queuePage = 1,
+    queueList: HTMLDivElement,
+    presetPage = 1,
+    sidePage = 1;
+  $: queueStart = (queuePage - 1) * queueSize;
+  $: presetEntries = Object.entries(presets);
+  $: presetPage = Math.min(
+    presetPage,
+    Math.max(1, Math.ceil(presetEntries.length / 10)),
+  );
+  $: sidePage = Math.min(
+    sidePage,
+    Math.max(1, Math.ceil(presetEntries.length / 5)),
+  );
+  async function revealTrack(page: number, index: number, el: HTMLDivElement) {
+    await tick();
+    if (!el) return;
+    const line = el.children[index - (page - 1) * queueSize] as HTMLElement;
+    el.scrollTop = line
+      ? line.offsetTop -
+        el.offsetTop -
+        el.clientHeight / 2 +
+        line.offsetHeight / 2
+      : 0;
+  }
+  $: if (queueList) revealTrack(queuePage, pos, queueList);
+
+  $: lyrics = parseLyrics(source);
+  $: current = lyrics.findLastIndex((l) => l.time >= 0 && l.time <= time);
+
+  $: visibleTab = tab === "Lyrics" && !lyrics.length ? "Queue" : tab;
+  function seek(seconds: number) {
+    const target = Math.max(0, Math.min(seconds, duration || seconds));
+    audio.currentTime = target;
+    time = target;
+  }
+  $: duration =
+    song && audio && time >= 0 && Number.isFinite(audio.duration)
+      ? audio.duration
+      : song.duration || 0;
+
+  let compact = localStorage.getItem("oto.sidebar") === "compact";
+  function toggleSidebar() {
+    compact = !compact;
+    localStorage.setItem("oto.sidebar", compact ? "compact" : "expanded");
+  }
+  async function searchLibrary() {
+    if (busy) return;
+    if (page !== "Library") go("Library");
+    if (page !== "Library") return;
+    await tick();
+    browser?.reset();
+    await tick();
+    document
+      .querySelector<HTMLInputElement>(
+        'section:not([inert]) input[aria-label="Search"]',
+      )
+      ?.select();
+  }
+  function shortcut(e: KeyboardEvent) {
+    if (!e.ctrlKey || e.shiftKey || e.altKey || e.repeat) return;
+    if (e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      toggleSidebar();
+    }
+    if (e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchLibrary();
+    }
+  }
+  function go(p: string) {
+    if (editing && p === page) return;
+
+    if (editing && p !== "Lyrics Studio" && !confirm("Discard unsaved lyrics?"))
+      return;
+    if (editing) {
+      editing = false;
+      draft = source;
+      offset = 0;
+    }
+    page = p;
+    query = "";
+
+    error = "";
+    queuePage = Math.floor(pos / queueSize) + 1;
+  }
+  function clock(n: number) {
+    return (
+      Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0")
+    );
+  }
+  function draw() {
+    const c = canvas.getContext("2d")!,
+      data = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(data);
+    c.clearRect(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < 100; i++) {
+      const h = 3 + (data[Math.floor((i / 100) ** 2 * 180)] / 255) * 38;
+      c.fillStyle = i < (time / duration) * 100 ? "#ffb65c" : "#91506f";
+      c.fillRect(i * 8, 22 - h / 2, 5, h);
+    }
+    if (playing) frame = requestAnimationFrame(draw);
+  }
+  async function play() {
+    try {
+      if (!ctx) {
+        ctx = new AudioContext();
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx
+          .createMediaElementSource(audio)
+          .connect(analyser)
+          .connect(ctx.destination);
+      }
+      await ctx.resume();
+      await audio.play();
+    } catch (e) {
+      if ((e as Error).name !== "AbortError")
+        error = "Playback failed. Check your connection or try another track.";
+    }
+  }
+  function toggle() {
+    if (audio.paused) play();
+    else audio.pause();
+  }
+  function choose(list: Track[], index: number, random = false) {
+    original = list;
+    queue = random ? shuffle(list) : list;
+    shuffled = random;
+    go("Now Playing");
+    load(index, true);
+  }
+  function flip() {
+    shuffled = !shuffled;
+    queue = shuffled
+      ? [song, ...shuffle(original.filter((t) => t.id !== song.id))]
+      : original;
+    pos = queue.indexOf(song);
+    queuePage = Math.floor(pos / queueSize) + 1;
+  }
+  function step(n: number, auto = false) {
+    if (editing) {
+      if (auto) return;
+      if (!confirm("Discard unsaved lyrics?")) return;
+      editing = false;
+    }
+    if (auto && !repeat && pos === queue.length - 1) return;
+    if (pos + n === queue.length && repeat && shuffled)
+      queue = shuffle(original);
+    load((pos + n + queue.length) % queue.length, true);
+  }
+  function load(i: number, start: boolean) {
+    pos = i;
+    queuePage = Math.floor(i / queueSize) + 1;
+    song = queue[i];
+    time = 0;
+    error = "";
+    offset = 0;
+    audio.src = media ? media + "/audio/" + encodeURIComponent(song.id) : loop;
+    const version = ++revision;
+    const saved = localStorage.getItem(scope + "lyrics:" + song.id);
+    source = draft = saved ?? (media ? "" : sample);
+    if (media && saved === null)
+      invoke<any[]>("lyrics", { id: song.id })
+        .then((result) => {
+          if (version !== revision || !result?.length) return;
+          const set = result.find((x) => x.synced) || result[0];
+          source = (set.line || [])
+            .map(
+              (l: any) =>
+                (l.start != null
+                  ? "[" +
+                    stamp(Math.max(0, (l.start + (set.offset || 0)) / 1000)) +
+                    "]"
+                  : "") + l.value,
+            )
+            .join("\n");
+          if (!editing) draft = source;
+        })
+        .catch(() => {});
+    if (start) play();
+  }
+
+  async function signOut() {
+    try {
+      await invoke("disconnect");
+      location.reload();
+    } catch (e) {
+      error = String(e);
+    }
+  }
+  async function connect(restore = false) {
+    if (busy) return;
+    busy = true;
+    error = "";
+    try {
+      if (!isTauri()) throw "Use the Windows app to connect.";
+      const data = await invoke<{
+        media: string;
+        songs: Track[];
+        url: string;
+        user: string;
+        apiKey: boolean;
+        warning: string | null;
+      } | null>("connect", {
+        login: restore
+          ? null
+          : {
+              url: url.trim(),
+              user: apiKey ? "" : user.trim(),
+              secret: apiKey ? password.trim() : password,
+              api_key: apiKey,
+            },
+        remember: restore || remember,
+      });
+      if (!data) {
+        retry = false;
+        return;
+      }
+      url = data.url;
+      user = data.user;
+      apiKey = data.apiKey;
+      retry = false;
+      remember = (restore || remember) && !data.warning;
+      localStorage.method = apiKey ? "key" : "password";
+      localStorage.server = url;
+      localStorage.user = user;
+      scope = JSON.stringify([url, user]) + ":";
+      media = data.media;
+      library = original = queue = data.songs;
+      shuffled = false;
+      tags = JSON.parse(localStorage[scope + "tags"] || "{}");
+      presets = JSON.parse(localStorage[scope + "presets"] || "{}");
+      load(0, false);
+      go("Library");
+      error = data.warning || "";
+    } catch (e) {
+      if (restore) {
+        retry = true;
+        go("Settings");
+      }
+      error = String(e);
+    } finally {
+      busy = false;
+      password = "";
+    }
+  }
+  function save() {
+    editing = false;
+    revision++;
+    source = draft = offset
+      ? draft.replace(
+          /\[(\d+):(\d+(?:\.\d+)?)\]/g,
+          (_, m, s) =>
+            "[" + stamp(Math.max(0, +m * 60 + +s + offset / 1000)) + "]",
+        )
+      : draft;
+    localStorage[scope + "lyrics:" + song.id] = source;
+    offset = 0;
+    tab = "Lyrics";
+    go("Now Playing");
+  }
+  onMount(() => {
+    apiKey = localStorage.method === "key";
+    if (isTauri()) void connect(true);
+    loop = demoAudio();
+    audio.src = loop;
+    audio.volume = volume;
+    tags = JSON.parse(localStorage[scope + "tags"] || "{}");
+    presets = JSON.parse(localStorage[scope + "presets"] || "{}");
+    window.addEventListener("oto-toggle", toggle);
+    return () => {
+      cancelAnimationFrame(frame);
+      URL.revokeObjectURL(loop);
+      window.removeEventListener("oto-toggle", toggle);
+    };
+  });
+</script>
+
+<svelte:window onkeydown={shortcut} />
+
+<!-- svelte-ignore a11y_media_has_caption -->
+<audio
+  preload="none"
+  bind:this={audio}
+  crossorigin="anonymous"
+  ontimeupdate={() => (time = audio.currentTime)}
+  onplaying={() => {
+    playing = true;
+    cancelAnimationFrame(frame);
+    draw();
+  }}
+  onpause={() => (playing = false)}
+  onended={() => step(1, true)}
+  onerror={() =>
+    (error = "Audio unavailable. Check the stream or choose another song.")}
+></audio>
+
+<aside class:compact id="sidebar" aria-label="Oto navigation">
+  <div class="brand">
+    <img src="/oto.png" alt="Oto" /><span aria-hidden="true">Oto</span>
+  </div>
+  {#each ["Now Playing", "Library", "Lyrics Studio", "Presets"] as p}
+    <button
+      title={compact ? p : undefined}
+      aria-label={p}
+      aria-current={page === p ? "page" : undefined}
+      class:active={page === p}
+      onclick={() => go(p)}
+    >
+      <Icon name={p} size={22} /><span>{p}</span>
+    </button>
+  {/each}
+  <div class="saved">
+    {#if !compact && Object.keys(presets).length}
+      <small>Saved presets</small>
+      {#each Object.keys(presets).slice((sidePage - 1) * 5, sidePage * 5) as name}
+        <button
+          title={name}
+          onclick={() => {
+            go("Library");
+            if (page === "Library") {
+              query = presets[name];
+              browser?.reset("Songs", query);
+            }
+          }}
+        >
+          <Icon name="Presets" size={16} /><span>{name}</span>
+        </button>
+      {/each}<Pager
+        label="Sidebar preset pages"
+        page={sidePage}
+        count={presetEntries.length}
+        size={5}
+        compact
+        tiny
+        change={(p) => (sidePage = p)}
+      />
+    {/if}
+  </div>
+  <button
+    class="settings"
+    title={compact ? "Settings" : undefined}
+    aria-label="Settings"
+    aria-current={page === "Settings" ? "page" : undefined}
+    class:active={page === "Settings"}
+    onclick={() => go("Settings")}
+  >
+    <Icon name="Settings" size={22} /><span>Settings</span>
+  </button>
+</aside>
+<main>
+  <header>
+    <button
+      class="collapse"
+      title={(compact ? "Expand" : "Collapse") + " sidebar (Ctrl+B)"}
+      aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+      aria-controls="sidebar"
+      aria-expanded={!compact}
+      onclick={toggleSidebar}
+    >
+      <Icon name={compact ? "expand" : "collapse"} size={22} />
+    </button>
+    <h1 class="layers">
+      {#key page}<span in:dissolve={true} out:dissolve={false}>
+          {page}
+        </span>{/key}
+    </h1>
+    <button
+      class="find"
+      onclick={searchLibrary}
+      title="Search library (Ctrl+K)"
+    >
+      <Icon name="search" size={16} />Search<kbd>Ctrl K</kbd>
+    </button>
+    <button
+      class="status"
+      title={media ? "Connection settings" : "Connect to Navidrome"}
+      onclick={() => go("Settings")}
+    >
+      <i class:live={media}></i>{busy
+        ? "Connecting…"
+        : media
+          ? "Navidrome"
+          : "Local demo"}
+    </button>
+  </header>
+  {#if error}<div role="alert">{error}</div>{/if}
+  <div class="layers pages">
+    {#key page}
+      <section inert={busy} in:dissolve={true} out:dissolve={false}>
+        {#if page === "Now Playing"}
+          <div class="split">
+            <article>
+              <Disc sources={cover} {playing} {pixel} />
+              <div class="row">
+                <h2>{song.title}</h2>
+              </div>
+              <div class="artist">{song.artist}</div>
+            </article>
+            <div class="right">
+              <div class="row tabs">
+                {#each lyrics.length ? ["Lyrics", "Queue", "Tags"] : ["Queue", "Tags"] as t}<button
+                    class:active={visibleTab === t}
+                    onclick={() => {
+                      tab = t;
+                      queuePage = Math.floor(pos / queueSize) + 1;
+                    }}
+                  >
+                    {t}
+                  </button>{/each}
+                <button title="Edit lyrics" onclick={() => go("Lyrics Studio")}>
+                  <Icon name="Lyrics Studio" size={21} />
+                </button>
+              </div>
+              <div class="layers panes">
+                {#key visibleTab}<div
+                    class="pane"
+                    in:dissolve={true}
+                    out:dissolve={false}
+                  >
+                    {#if visibleTab === "Lyrics"}
+                      {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
+                    {:else if visibleTab === "Queue"}
+                      <div class="scroll queue" bind:this={queueList}>
+                        {#each queue.slice(queueStart, queueStart + queueSize) as s, i (s.id)}
+                          <button
+                            class:lit={song === s}
+                            onclick={() => load(queueStart + i, true)}
+                          >
+                            <Artwork
+                              {pixel}
+                              kind="thumbnail"
+                              sources={artwork(media, s, covers, true)}
+                            />
+                            <span>
+                              <strong>{s.title}</strong><small>
+                                {s.artist}
+                              </small>
+                            </span>
+                          </button>
+                        {/each}
+                      </div>
+                      <Pager
+                        label="Queue pages"
+                        page={queuePage}
+                        count={queue.length}
+                        size={queueSize}
+                        compact
+                        change={(p) => (queuePage = p)}
+                      />
+                    {:else}
+                      <p>
+                        {[song.genre, ...(song.moods || [])]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                      <label>
+                        Personal tags, separated by commas<input
+                          value={tags[song.id]?.join(", ") || ""}
+                          onchange={(e) => {
+                            tags[song.id] = e.currentTarget.value
+                              .split(",")
+                              .map((t) => t.trim())
+                              .filter(Boolean);
+                            localStorage[scope + "tags"] = JSON.stringify(tags);
+                          }}
+                          placeholder="Anime, Driving"
+                        />
+                      </label>
+                    {/if}
+                  </div>{/key}
+              </div>
+            </div>
+          </div>
+        {:else if page === "Settings"}
+          <div class="form">
+            <h2>Navidrome</h2>
+
+            {#if media}
+              <p>
+                Connected as {user} with {apiKey ? "an API key" : "a password"}.
+              </p>
+              <p>
+                {remember
+                  ? "Automatic sign-in is on. Signing out removes the saved login from Windows Credential Manager."
+                  : "Connected for this session only."}
+              </p>
+              <button class="gold" onclick={signOut}>Sign out</button>
+            {:else}
+              {#if retry}<div class="row">
+                  <button disabled={busy} onclick={() => connect(true)}>
+                    Retry saved login
+                  </button><button disabled={busy} onclick={signOut}>
+                    Forget saved login
+                  </button>
+                </div>{/if}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  connect();
+                }}
+              >
+                <fieldset disabled={busy} style="padding:0;border:0;margin:0">
+                  <div class="row tabs" style="margin-top:14px">
+                    <button
+                      type="button"
+                      class:active={!apiKey}
+                      aria-pressed={!apiKey}
+                      onclick={() => {
+                        if (!apiKey) return;
+                        apiKey = false;
+                        password = "";
+                      }}
+                    >
+                      Password
+                    </button>
+                    <button
+                      type="button"
+                      style="flex:1"
+                      class:active={apiKey}
+                      aria-pressed={apiKey}
+                      onclick={() => {
+                        if (apiKey) return;
+                        apiKey = true;
+                        password = "";
+                      }}
+                    >
+                      API key
+                    </button>
+                  </div>
+                  <label>
+                    Server URL<input
+                      type="url"
+                      required
+                      placeholder="https://music.example.com"
+                      bind:value={url}
+                    />
+                  </label>
+                  <div class="layers">
+                    {#key apiKey}<div
+                        class="row"
+                        in:dissolve={true}
+                        out:dissolve={false}
+                      >
+                        {#if !apiKey}<label>
+                            Username<input
+                              autocomplete="username"
+                              required
+                              bind:value={user}
+                            />
+                          </label>{/if}
+                        <label>
+                          {apiKey ? "Navidrome API key" : "Password"}<input
+                            required
+                            type="password"
+                            autocomplete={apiKey ? "off" : "current-password"}
+                            bind:value={password}
+                          />
+                        </label>
+                      </div>{/key}
+                  </div>
+                  <label>
+                    <input type="checkbox" bind:checked={remember} /> Keep me signed
+                    in on this PC
+                  </label>
+                  <p>
+                    {remember
+                      ? "Windows Credential Manager stores your login. "
+                      : ""}Use HTTPS for remote servers.
+                  </p>
+                  <button class="gold" disabled={busy}>
+                    {busy ? "Connecting…" : "Connect and sync"}
+                  </button>
+                </fieldset>
+              </form>{/if}
+            <label>
+              <input type="checkbox" bind:checked={pixel} /> Pixelate artwork
+            </label>
+            <p>
+              Closing this window hides Oto in the system tray. Right-click its
+              cassette to quit.
+            </p>
+          </div>
+        {:else if page === "Lyrics Studio"}
+          <h2>{song.title}</h2>
+          <p>Enter plain text or timed lines like [00:12.50] First line</p>
+          <textarea
+            aria-label="Lyrics"
+            bind:value={draft}
+            oninput={() => (editing = true)}></textarea>
+          <div class="row">
+            <label>
+              Import LRC or TXT<input
+                type="file"
+                accept=".txt,.lrc"
+                onchange={async (e) => {
+                  const file = e.currentTarget.files?.[0];
+                  if (file) {
+                    editing = true;
+                    draft = await file.text();
+                  }
+                }}
+              />
+            </label>
+            <label>
+              Offset (ms)<input
+                type="number"
+                step="100"
+                bind:value={offset}
+                oninput={() => (editing = true)}
+              />
+            </label>
+            <button class="gold" onclick={save}>Save locally</button>
+          </div>
+        {:else if page === "Presets"}
+          <div class="form">
+            <h2>Save a library search</h2>
+            <p>
+              Combine words from tags, genres, songs, albums and artists. All
+              words must match.
+            </p>
+            <label>
+              Preset name<input bind:value={preset} placeholder="Late Night" />
+            </label><label>
+              Search<input bind:value={query} placeholder="Japanese anime" />
+            </label>
+            <button
+              class="gold"
+              disabled={!preset.trim() || !query.trim()}
+              onclick={() => {
+                presets = { ...presets, [preset.trim()]: query };
+                localStorage[scope + "presets"] = JSON.stringify(presets);
+                preset = "";
+                query = "";
+              }}
+            >
+              Save preset
+            </button>
+            {#each presetEntries.slice((presetPage - 1) * 10, presetPage * 10) as [name, q]}<div
+                class="row"
+              >
+                <button
+                  onclick={() => {
+                    go("Library");
+                    query = q;
+                  }}
+                >
+                  {name} · {q}
+                </button><button
+                  onclick={() => {
+                    delete presets[name];
+                    presets = { ...presets };
+                    localStorage[scope + "presets"] = JSON.stringify(presets);
+                  }}
+                >
+                  Remove
+                </button>
+              </div>{/each}<Pager
+              label="Preset pages"
+              page={presetPage}
+              count={presetEntries.length}
+              size={10}
+              change={(p) => (presetPage = p)}
+            />
+          </div>
+        {:else}
+          <Library
+            bind:this={browser}
+            {covers}
+            {pixel}
+            {media}
+            {library}
+            {tags}
+            bind:query
+            {choose}
+          />
+        {/if}
+      </section>
+    {/key}
+  </div>
+</main>
+<footer>
+  <div class="row">
+    {clock(time)}
+    <div class="wave">
+      <canvas width="800" height="44" bind:this={canvas}></canvas><input
+        aria-label="Seek"
+        type="range"
+        min="0"
+        max={duration}
+        step=".1"
+        value={time}
+        oninput={(e) => (audio.currentTime = +e.currentTarget.value)}
+      />
+    </div>
+    {clock(duration)}
+  </div>
+  <div class="controls">
+    <button
+      class="now"
+      title="Go to Now Playing"
+      onclick={() => go("Now Playing")}
+    >
+      <Artwork sources={cover} kind="mini" {pixel} />
+      <span><strong>{song.title}</strong><small>{song.artist}</small></span>
+    </button>
+    <button title="Shuffle" class:lit={shuffled} onclick={flip}>
+      <Icon name="shuffle" />
+    </button>
+    <button title="Previous" onclick={() => step(-1)}>
+      <Icon name="prev" size={18} />
+    </button>
+    <button title={playing ? "Pause" : "Play"} class="gold" onclick={toggle}>
+      <Icon name={playing ? "pause" : "play"} />
+    </button>
+    <button title="Next" onclick={() => step(1)}>
+      <Icon name="next" size={18} />
+    </button>
+    <button
+      title="Repeat queue"
+      class:lit={repeat}
+      onclick={() => (repeat = !repeat)}
+    >
+      <Icon name="repeat" />
+    </button>
+    <div class="volume">
+      <Icon name="sound" size={18} /><input
+        aria-label="Volume"
+        type="range"
+        min="0"
+        max="1"
+        step=".01"
+        bind:value={volume}
+        oninput={(e) => (audio.volume = +e.currentTarget.value)}
+      />
+    </div>
+  </div>
+</footer>

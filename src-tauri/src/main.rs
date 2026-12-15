@@ -1,0 +1,352 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use axum::{
+    body::Body,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::get,
+    Router,
+};
+use reqwest::{Client, Url};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{
+    menu::MenuBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager,
+};
+use uuid::Uuid;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Login {
+    url: String,
+    user: String,
+    secret: String,
+    api_key: bool,
+}
+struct Session {
+    client: Client,
+    base: Url,
+    login: Login,
+    key: String,
+}
+fn vault(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(&app.config().identifier, "Navidrome")
+        .map_err(|_| "Windows Credential Manager is unavailable.".into())
+}
+fn forget(app: &tauri::AppHandle) -> Result<(), String> {
+    match vault(app)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err("Could not remove the saved login from Windows Credential Manager.".into()),
+    }
+}
+#[derive(Clone, Default)]
+struct Server {
+    current: Arc<Mutex<Option<Arc<Session>>>>,
+    port: u16,
+}
+impl Session {
+    fn request(&self, method: &str) -> reqwest::RequestBuilder {
+        let request = self.client.get(self.base.join(method).unwrap()).query(&[
+            ("v", "1.16.1"),
+            ("c", "Oto"),
+            ("f", "json"),
+        ]);
+        if self.login.api_key {
+            return request.query(&[("apiKey", &self.login.secret)]);
+        }
+        let salt = Uuid::new_v4().simple().to_string();
+        let token = format!(
+            "{:x}",
+            md5::compute(format!("{}{}", self.login.secret, salt))
+        );
+        request.query(&[("u", &self.login.user), ("t", &token), ("s", &salt)])
+    }
+    async fn api(&self, method: &str, params: &[(&str, &str)]) -> Result<Value, String> {
+        let response = self
+            .request(method)
+            .query(params)
+            .timeout(Duration::from_secs(35))
+            .send()
+            .await
+            .map_err(|_| "Cannot reach Navidrome. Check the address and TLS certificate.")?;
+        if !response.status().is_success() {
+            return Err(format!("Navidrome returned HTTP {}", response.status()));
+        }
+        let mut data: Value = response
+            .json()
+            .await
+            .map_err(|_| "Expected a Navidrome response. Check the server base URL.")?;
+        let root = data["subsonic-response"].take();
+        if root["status"] != "ok" {
+            return Err(match root["error"]["code"].as_i64() {
+                Some(40 | 41 | 44) => {
+                    "Login rejected. Check your credentials or enter a new API key."
+                }
+                Some(43) => "This server rejected the authentication method. Try password login.",
+                _ => "Navidrome request failed. Check server compatibility and library access.",
+            }
+            .into());
+        }
+        Ok(root)
+    }
+}
+#[tauri::command]
+async fn connect(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+    login: Option<Login>,
+    remember: bool,
+) -> Result<Value, String> {
+    let restoring = login.is_none();
+    let login = if let Some(l) = login {
+        l
+    } else {
+        match vault(&app)?.get_secret() {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|_| "Saved login is unreadable. Sign in again.")?,
+            Err(keyring::Error::NoEntry) => return Ok(Value::Null),
+            Err(_) => {
+                return Err(
+                    "Cannot read Windows Credential Manager. Retry or sign in again.".into(),
+                )
+            }
+        }
+    };
+    if login.secret.is_empty() || (!login.api_key && login.user.is_empty()) {
+        return Err("Enter your credentials.".into());
+    }
+    let url = &login.url;
+    let base = Url::parse(&format!("{}/rest/", url.trim().trim_end_matches('/')))
+        .map_err(|_| "Invalid server URL")?;
+    if !matches!(base.scheme(), "http" | "https")
+        || base.host().is_none()
+        || base.query().is_some()
+        || base.fragment().is_some()
+        || !base.username().is_empty()
+        || base.password().is_some()
+    {
+        return Err("Enter the HTTP(S) base URL without credentials or query parameters".into());
+    }
+    let mut s = Session {
+        client: Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|_| "HTTP initialization failed")?,
+        base,
+        login,
+        key: Uuid::new_v4().simple().to_string(),
+    };
+    if s.login.api_key {
+        let info = s.api("tokenInfo", &[]).await?;
+        s.login.user = info["tokenInfo"]["username"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or("API key login requires tokenInfo support. Try username and password.")?
+            .to_owned();
+    } else {
+        s.api("ping", &[]).await?;
+    }
+    let mut songs = vec![];
+    let mut seen = HashSet::new();
+    let mut offset = 0;
+    loop {
+        let mut data = s
+            .api(
+                "search3",
+                &[
+                    ("query", ""),
+                    ("artistCount", "0"),
+                    ("albumCount", "0"),
+                    ("songCount", "500"),
+                    ("songOffset", &offset.to_string()),
+                ],
+            )
+            .await?;
+        let Some(page) = data["searchResult3"]["song"].as_array_mut() else {
+            break;
+        };
+        if page.is_empty() {
+            break;
+        }
+        offset += page.len();
+        let before = songs.len();
+        for song in page {
+            let Some(id) = song["id"].as_str() else {
+                continue;
+            };
+            if seen.insert(id.to_string()) {
+                songs.push(json!({"id":id,"title":song["title"],"artist":song["artist"],"album":song["album"],"duration":song["duration"],"cover":song["coverArt"],"genre":song["genre"],"genres":song["genres"],"moods":song["moods"],"artists":song["artists"],"artistId":song["artistId"],"albumId":song["albumId"],"albumArtist":song["albumArtist"],"discNumber":song["discNumber"],"track":song["track"]}));
+            }
+        }
+        if songs.len() == before {
+            return Err("Server repeated a page. Full library sync stopped.".into());
+        }
+    }
+    if songs.is_empty() {
+        return Err("No songs returned by search3. Check your library access.".into());
+    }
+    let media = format!("http://127.0.0.1:{}/{}", state.port, s.key);
+
+    let mut warning = None;
+    if !restoring {
+        if remember {
+            let bytes = serde_json::to_vec(&s.login).map_err(|_| "Could not encode login")?;
+            if vault(&app)
+                .and_then(|v| {
+                    v.set_secret(&bytes)
+                        .map_err(|_| String::from("save failed"))
+                })
+                .is_err()
+            {
+                warning = Some(if forget(&app).is_ok() {
+                    "Connected for this session only. Windows could not save the login."
+                } else {
+                    "Windows could not update the login. A previous account may reconnect on restart."
+                });
+            }
+        } else {
+            forget(&app)?;
+        }
+    }
+    let result = json!({"media":media,"songs":songs,"user":s.login.user,"url":s.login.url,"apiKey":s.login.api_key,"warning":warning});
+    *state.current.lock().unwrap() = Some(Arc::new(s));
+    Ok(result)
+}
+#[tauri::command]
+fn disconnect(app: tauri::AppHandle, state: tauri::State<Server>) -> Result<(), String> {
+    forget(&app)?;
+    *state.current.lock().unwrap() = None;
+    Ok(())
+}
+#[tauri::command]
+async fn lyrics(state: tauri::State<'_, Server>, id: String) -> Result<Value, String> {
+    let s = state
+        .current
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("Disconnected")?;
+    let data = s.api("getLyricsBySongId", &[("id", &id)]).await?;
+    Ok(data["lyricsList"]["structuredLyrics"].clone())
+}
+async fn media(
+    State(state): State<Server>,
+    Path((key, kind, id)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, StatusCode> {
+    let s = state
+        .current
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|s| s.key == key)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let mut req = match kind.as_str() {
+        "audio" => s.request("stream").query(&[("format", "mp3")]),
+        "thumb" => s.request("getCoverArt").query(&[("size", "96")]),
+        "cover" => s.request("getCoverArt").query(&[("size", "640")]),
+        _ => return Err(StatusCode::NOT_FOUND),
+    }
+    .query(&[("id", id)]);
+    if let Some(range) = headers.get("range") {
+        req = req.header("range", range)
+    }
+    let res = req.send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if !res.status().is_success() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let mut out = Response::builder()
+        .status(res.status())
+        .header("access-control-allow-origin", "*")
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff");
+    for name in [
+        "content-range",
+        "accept-ranges",
+        "content-length",
+        "content-type",
+    ] {
+        if let Some(value) = res.headers().get(name) {
+            out = out.header(name, value)
+        }
+    }
+    Ok(out.body(Body::from_stream(res.bytes_stream())).unwrap())
+}
+fn show(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .setup(|app| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            listener.set_nonblocking(true)?;
+            let state = Server {
+                port: listener.local_addr()?.port(),
+                ..Default::default()
+            };
+            app.manage(state.clone());
+            tauri::async_runtime::spawn(async move {
+                let routes = Router::new()
+                    .route("/{key}/{kind}/{id}", get(media))
+                    .with_state(state);
+                let _ =
+                    axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), routes).await;
+            });
+            let menu = MenuBuilder::new(app)
+                .text("show", "Open Oto")
+                .text("toggle", "Play / Pause")
+                .separator()
+                .text("quit", "Quit Oto")
+                .build()?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("Oto")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "quit" => app.exit(0),
+                    "show" => show(app),
+                    "toggle" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.eval("window.dispatchEvent(new Event('oto-toggle'))");
+                        }
+                    }
+                    _ => (),
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
+                        show(tray.app_handle())
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.hide().is_ok() {
+                    api.prevent_close()
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![connect, disconnect, lyrics])
+        .run(tauri::generate_context!())
+        .expect("Cannot start Oto");
+}
