@@ -47,18 +47,22 @@ Listening history stays on this PC. Discovery and Smart Shuffle count a track af
 - Open an album to play it in disc and track order. Hover over a CD or focus it with the keyboard to turn it slightly.
 - Shuffle all matching songs across every page, or restrict playback to an artist or album.
 - Click the spinning CD to toggle rotation. While paused, click to rotate it a quarter turn. Pixelation is optional in Settings.
-- Click a synced lyric to seek or drag the lyrics and release at the desired timestamp. Lyrics Studio accepts plain text and LRC files. Timing corrections stay on this PC.
+- Click a synced lyric to seek or drag the lyrics and release at the desired timestamp.
 - Add personal tags in Now Playing and save searches as presets.
+
+## Lyrics in Now Playing
+
+The queue stays below the CD on the left. The right column shows saved lyrics or lyrics from Navidrome. If neither is available, choose **Search lyrics by title** to review [LRCLIB](https://lrclib.net/docs) matches. Expand a recording and choose **Use these lyrics** to save it on this PC. Searches try alternative Chinese title spellings using OpenCC. See [OpenCC notices](public/opencc-notices.txt).
+
+**Settings > Lyrics** enables optional online matching for missing lyrics during playback. Saved lyrics take priority, followed by Navidrome. Online search sends the song title and sometimes the artist to LRCLIB. The search uses a separate HTTPS client without Navidrome credentials. Auto-find saves the first result with a matching title, including normalized title variants. Artist, album, timing and duration help rank recordings. If the wrong version plays, choose **Change version** in Now Playing. When lyrics are missing, use **Now Playing > Search lyrics by title** to review the results in place. **Auto-find** controls playback lookup for the signed-in profile. Only songs you play are eligible for automatic lookup.
 
 ## Lyrics Studio
 
-Open **Lyrics Studio > Find lyrics** to search [LRCLIB](https://lrclib.net/docs) for the current recording. You can edit the title and artist without changing your library. Compare the artist, release, length and preview, then choose **Use in editor**. Searches try full-width normalization and alternative Chinese title spellings using OpenCC. The original lyric text stays in its source script. See [OpenCC notices](public/opencc-notices.txt).
+For plain lyrics, open Lyrics Studio and press **Space** or **Mark line** at the first word of each highlighted line. Each new mark ends the previous block. Oto saves progress on this PC. **Undo** removes the last mark and seeks to two seconds before it. After the final line, choose **Save timeline** to enable synced playback and individual timing adjustments.
 
-**Settings > Lyrics** enables optional online matching for missing lyrics during playback. Saved lyrics take priority, followed by Navidrome. Online search sends the song title and sometimes the artist to LRCLIB. The search uses a separate HTTPS client without Navidrome credentials. Automatic matching requires a single synced candidate with a matching normalized title, matching artist or alias and duration within two seconds. Review ambiguous matches manually.
+Open Lyrics Studio while a song with synced lyrics is playing. Both lanes follow the same playhead. The audio lane fills in as you listen. Click it to seek. Drag the text to shift all lyrics. Drag a divider right to extend the previous line and delay the next one, or left to start it earlier. Later timestamps stay fixed. The timing controls apply to the selected divider until you choose **All lyrics**. Zoom for finer control. The arrow keys adjust by 50 ms or 10 ms with Shift when the lyrics lane has focus.
 
-- Import a UTF-8 TXT, LRC, SRT or WebVTT file up to 1 MB. For a YouTube video you manage, export captions first. Oto converts cue start times to LRC. Styling and end times are discarded.
-- In **Sync**, choose a line and use **Stamp & advance** as each line starts. Use the waveform to seek, adjust a line by 100 ms, or enter a global offset. Positive offsets delay the lyrics.
-- **Save locally** keeps your edit and an original copy on this PC. **Export LRC** writes the draft with its offset to Downloads. Existing files are preserved. Oto does not upload lyrics to Navidrome.
+Choose **Save timing** to remember the offset for this track on this PC. The original timestamps stay intact. **Reset** previews zero offset. Save to keep the reset. Leaving the page or changing tracks discards unsaved adjustments.
 
 ## Development
 

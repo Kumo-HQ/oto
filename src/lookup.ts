@@ -71,19 +71,33 @@ export function rank(
       const by =
         clean(artist) === clean(r.artistName) ||
         aliases(r.artistName).some((a) => names.includes(a));
-      const title = titles.some((t) => clean(t) === clean(r.trackName));
+      const title =
+        !!clean(r.trackName) &&
+        titles.some((t) => clean(t) === clean(r.trackName));
       const synced = !!r.syncedLyrics?.match(/\[\d+:\d+/);
+      const credited =
+        names.includes(clean(r.artistName)) ||
+        aliases(r.artistName).includes(clean(artist)) ||
+        (!!clean(artist) && clean(artist) === clean(r.artistName));
       const strong =
-        exact && by && !!artist && song.duration > 0 && delta <= 2 && synced;
+        exact &&
+        !!clean(song.title) &&
+        credited &&
+        !!clean(artist) &&
+        song.duration > 0 &&
+        delta <= 2 &&
+        synced;
       return {
         ...r,
         delta,
+        titleMatch: title,
         synced,
         strong,
         score:
           (strong ? 200 : 0) +
           (exact ? 50 : title ? 30 : 0) +
           (by ? 45 : 0) +
+          (clean(artist) === clean(r.artistName) ? 8 : 0) +
           (synced ? 15 : 0) +
           (song.album && clean(song.album) === clean(r.albumName || "")
             ? 10
@@ -91,18 +105,27 @@ export function rank(
           Math.min(50, delta * 2),
       };
     })
-    .sort((a, b) => b.score - a.score);
+    .sort(
+      (a, b) =>
+        Number(b.titleMatch) - Number(a.titleMatch) || b.score - a.score,
+    );
 }
+export function firstTitleMatch(rows: ReturnType<typeof rank>) {
+  return rows.find((row) => row.titleMatch);
+}
+
 export async function lookup(
   song: Track,
   title = song.title,
   artist = song.artist,
+  active: () => boolean = () => true,
 ) {
   const { invoke } = await import("@tauri-apps/api/core");
   const titles = await variants(title);
   let rows: Result[] = [],
     success = false;
   for (const name of titles) {
+    if (!active()) return [];
     try {
       const found = await invoke<Result[]>("search_lyrics", {
         title: name,
@@ -111,6 +134,7 @@ export async function lookup(
       rows.push(...found);
       success = true;
       if (
+        active() &&
         found.length >= 20 &&
         artist.trim() &&
         !rank(found, song, [name], artist).some((r) => r.strong)

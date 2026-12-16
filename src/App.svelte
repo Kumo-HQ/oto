@@ -10,6 +10,8 @@
       delay: enter && !reduced.matches ? 45 : 0,
     });
   }
+  import Studio from "./Studio.svelte";
+  import { applyTiming, retime, type Cuts } from "./timing";
   import Lyrics from "./Lyrics.svelte";
   import Library from "./Library.svelte";
   let browser: Library;
@@ -27,43 +29,72 @@
   import { albumCovers, artwork } from "./artwork";
   import Icon from "./Icon.svelte";
   import { Profile } from "./profile";
-  import Studio from "./Studio.svelte";
-  import { lookup, shift } from "./lookup";
+
+  import { lookup, firstTitleMatch } from "./lookup";
   let automatic = false,
-    originalText = "",
     pendingLyrics = false,
     attempted = -1;
+  let showTags = false,
+    reviewing = false,
+    finding = false,
+    searchJob: ReturnType<typeof lookup> | undefined;
+  function currentSearch() {
+    const version = revision;
+    const job = (searchJob ??= lookup(
+      song,
+      song.title,
+      song.artist,
+      () => version === revision,
+    ));
+    job.catch(() => {
+      if (searchJob === job) searchJob = undefined;
+    });
+    return job;
+  }
+  function useLyrics(text: string, fromTimeline = false) {
+    if (!text.trim() || (source.trim() && !reviewing && !fromTimeline)) return;
+    const originalKey = "lyrics:original:" + song.id;
+    const original = profile?.docs[originalKey] || source || text;
+    marks = [];
+    savedTiming = timing = 0;
+    cuts = savedCuts = {};
+    source = text;
+    reviewing = false;
+    profile?.save({
+      ["lyrics:" + song.id]: text,
+      [originalKey]: original,
+      ["lyrics:timing:" + song.id]: "0",
+      ["lyrics:marks:" + song.id]: "[]",
+      ["lyrics:cuts:" + song.id]: "{}",
+    });
+  }
+  function setAutomatic(enabled: boolean) {
+    automatic = enabled;
+    profile?.save({ autoLyrics: JSON.stringify(automatic) });
+    if (automatic) void autoFind();
+  }
   async function autoFind() {
     const version = revision;
     if (
       !automatic ||
       !media ||
       !playing ||
+      audio.paused ||
       pendingLyrics ||
-      editing ||
       source.trim() ||
       attempted === version
     )
       return;
     attempted = version;
+    finding = true;
     try {
-      const [best, other] = await lookup(song);
-      if (
-        !automatic ||
-        version !== revision ||
-        editing ||
-        source.trim() ||
-        !best?.strong ||
-        other?.strong
-      )
-        return;
-      originalText = source = draft = best.syncedLyrics!;
-      profile?.save({
-        ["lyrics:" + song.id]: source,
-        ["lyrics:original:" + song.id]: source,
-      });
+      const best = firstTitleMatch(await currentSearch());
+      if (!automatic || version !== revision || source.trim() || !best) return;
+      useLyrics(best.syncedLyrics?.trim() || best.plainLyrics || "");
     } catch {
-      /* Online lyrics are optional. */
+      if (version === revision) searchJob = undefined;
+    } finally {
+      if (version === revision) finding = false;
     }
   }
   import Playback from "./Playback.svelte";
@@ -92,7 +123,6 @@
   const sample =
     "[00:00.00]Streetlights blur into gold\n[00:04.00]A train slips out of sight\n[00:08.00]Rain taps on the glass\n[00:12.00]We drift through the city lights\n[00:16.00]Every window holds a star\n[00:20.00]And the night is ours";
   let page = "Now Playing",
-    tab = "Lyrics",
     query = "",
     url = localStorage.server || "",
     user = localStorage.user || "",
@@ -122,11 +152,8 @@
     frame = 0;
   $: covers = albumCovers(library);
   $: cover = artwork(media, song, covers);
-  let editing = false;
   let source = sample,
-    draft = sample,
     revision = 0,
-    offset = 0,
     pixel = localStorage.getItem("oto.pixel") !== "off";
   $: localStorage.setItem("oto.pixel", pixel ? "on" : "off");
   let tags: Record<string, string[]> = {},
@@ -160,10 +187,49 @@
   }
   $: if (queueList) revealTrack(queuePage, pos, queueList);
 
-  $: lyrics = parseLyrics(source);
+  let timing = 0,
+    savedTiming = 0,
+    levels = new Map<number, number>();
+  const samples = new Uint8Array(1024);
+  let cuts: Cuts = {},
+    savedCuts: Cuts = {};
+  let marks: number[] = [];
+  function storeMarks(next: number[]) {
+    marks = next;
+    profile?.save({
+      ["lyrics:marks:" + song.id]: JSON.stringify(next),
+      ["lyrics:" + song.id]: source,
+    });
+  }
+  function finishMarks() {
+    if (
+      !marks.length ||
+      marks.length !== originalLines.length ||
+      originalLines.some((l) => l.time >= 0)
+    )
+      return;
+    useLyrics(
+      originalLines
+        .map((line, i) => "[" + stamp(marks[i] / 1000) + "]" + line.text)
+        .join("\n"),
+      true,
+    );
+  }
+  $: originalLines = parseLyrics(source);
+  $: lines = retime(originalLines, cuts);
+  $: lyrics = applyTiming(lines, timing);
+  function saveTiming() {
+    profile?.save({
+      ["lyrics:timing:" + song.id]: JSON.stringify(timing),
+      ["lyrics:cuts:" + song.id]: JSON.stringify(cuts),
+      ["lyrics:" + song.id]: source,
+    });
+    savedTiming = timing;
+    savedCuts = cuts;
+  }
+
   $: current = lyrics.findLastIndex((l) => l.time >= 0 && l.time <= time);
 
-  $: visibleTab = tab === "Lyrics" && !lyrics.length ? "Queue" : tab;
   let savedQueue: Track[] | undefined,
     lastSecond = -1;
   let storageWarning = "",
@@ -304,15 +370,11 @@
     }
   }
   function go(p: string) {
-    if (editing && p === page) return;
-
-    if (editing && p !== "Lyrics Studio" && !confirm("Discard unsaved lyrics?"))
-      return;
-    if (editing) {
-      editing = false;
-      draft = source;
-      offset = 0;
+    if (page === "Lyrics Studio" && p !== page) {
+      timing = savedTiming;
+      cuts = savedCuts;
     }
+    reviewing = showTags = false;
     page = p;
     activePreset = "";
     query = "";
@@ -329,6 +391,14 @@
     const c = canvas.getContext("2d")!,
       data = new Uint8Array(analyser.frequencyBinCount);
     analyser.getByteFrequencyData(data);
+    if (playing && !audio.seeking && audio.readyState >= 2) {
+      const bin = Math.floor(audio.currentTime * 20);
+      analyser.getByteTimeDomainData(samples);
+      let peak = levels.get(bin) || 0;
+      for (let i = 0; i < samples.length; i += 4)
+        peak = Math.max(peak, Math.abs(samples[i] - 128) / 128);
+      levels.set(bin, peak);
+    }
     c.clearRect(0, 0, canvas.width, canvas.height);
     for (let i = 0; i < 100; i++) {
       const h = 3 + (data[Math.floor((i / 100) ** 2 * 180)] / 255) * 38;
@@ -400,7 +470,7 @@
               break;
             case "next":
             case "previous":
-              if (!editing) step(action === "next" ? 1 : -1);
+              step(action === "next" ? 1 : -1);
               break;
             case "mute":
               if (volume > 0) audibleVolume = volume;
@@ -472,11 +542,6 @@
     queuePage = Math.floor(pos / queueSize) + 1;
   }
   function step(n: number, auto = false) {
-    if (editing) {
-      if (auto) return;
-      if (!confirm("Discard unsaved lyrics?")) return;
-      editing = false;
-    }
     if (auto && !repeat && pos === queue.length - 1) {
       time = 0;
       checkpoint();
@@ -498,9 +563,14 @@
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
     song = queue[i];
+    levels = new Map();
+    marks = profile?.read("lyrics:marks:" + song.id) || [];
+    cuts = savedCuts = profile?.read("lyrics:cuts:" + song.id) || {};
+    const stored = profile?.read("lyrics:timing:" + song.id);
+    timing = savedTiming = Number.isSafeInteger(stored) ? stored : 0;
+
     time = seconds;
     error = "";
-    offset = 0;
     audio.src = media ? media + "/audio/" + encodeURIComponent(song.id) : loop;
     audio.onloadedmetadata = seconds
       ? () => {
@@ -512,10 +582,12 @@
       : null;
     audio.preload = seconds ? "metadata" : "none";
     checkpoint();
+    finding = false;
+    searchJob = undefined;
     const version = ++revision;
     const saved = profile?.docs["lyrics:" + song.id] ?? null;
-    source = draft = saved ?? (media ? "" : sample);
-    originalText = profile?.docs["lyrics:original:" + song.id] ?? source;
+    reviewing = showTags = false;
+    source = saved ?? (media ? "" : sample);
     pendingLyrics = !!media && !saved;
     if (pendingLyrics)
       invoke<any[]>("lyrics", { id: song.id })
@@ -532,8 +604,6 @@
                   : "") + l.value,
             )
             .join("\n");
-          originalText = source;
-          if (!editing) draft = source;
         })
         .catch(() => {})
         .finally(() => {
@@ -616,19 +686,6 @@
       password = "";
       void controls();
     }
-  }
-  function save(initial: string) {
-    editing = false;
-    revision++;
-    originalText ||= source || initial || draft;
-    source = draft = shift(draft, offset);
-    profile?.save({
-      ["lyrics:" + song.id]: source,
-      ["lyrics:original:" + song.id]: originalText,
-    });
-    offset = 0;
-    tab = "Lyrics";
-    go("Now Playing");
   }
   let artId = "",
     image = "",
@@ -779,6 +836,7 @@
   }}
   onended={() => {
     profile?.finish("completed");
+    if (page === "Lyrics Studio" && marks.length) return;
     step(1, true);
   }}
   onerror={() =>
@@ -888,89 +946,186 @@
     {#key page}
       <section inert={busy} in:dissolve={true} out:dissolve={false}>
         {#if page === "Now Playing"}
-          <div class="split">
-            <article>
-              <Disc sources={cover} {playing} {pixel} />
-              <div class="row">
-                <h2>{song.title}</h2>
+          <div class="listening">
+            <div class="recordColumn">
+              <div class="recordSummary">
+                <div class="recordSleeve">
+                  <Disc sources={cover} {playing} {pixel} />
+                </div>
+                <div class="recordMeta">
+                  <h2 title={song.title}>{song.title}</h2>
+                  <div class="artist" title={song.artist}>{song.artist}</div>
+                  {#if song.album}<small title={song.album}>
+                      {song.album}
+                    </small>{/if}
+                </div>
               </div>
-              <div class="artist">{song.artist}</div>
-            </article>
-            <div class="right">
-              <div class="row tabs">
-                {#each lyrics.length ? ["Lyrics", "Queue", "Tags"] : ["Queue", "Tags"] as t}<button
-                    class:active={visibleTab === t}
-                    onclick={() => {
-                      tab = t;
-                      queuePage = Math.floor(pos / queueSize) + 1;
-                    }}
-                  >
-                    {t}
-                  </button>{/each}
-                <button title="Edit lyrics" onclick={() => go("Lyrics Studio")}>
-                  <Icon name="Lyrics Studio" size={21} />
+              <div class="listenHead">
+                <strong>Queue</strong><small>{pos + 1} / {queue.length}</small>
+                <button
+                  aria-expanded={showTags}
+                  onclick={() => (showTags = !showTags)}
+                >
+                  Tags
                 </button>
               </div>
-              <div class="layers panes">
-                {#key visibleTab}<div
-                    class="pane"
-                    in:dissolve={true}
-                    out:dissolve={false}
+              {#if showTags}<div class="tagDrawer">
+                  <p>
+                    {[song.genre, ...(song.moods || [])]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  <label>
+                    Personal tags, separated by commas<input
+                      value={tags[song.id]?.join(", ") || ""}
+                      onchange={(e) => {
+                        tags[song.id] = e.currentTarget.value
+                          .split(",")
+                          .map((t) => t.trim())
+                          .filter(Boolean);
+                        profile?.save({ tags: JSON.stringify(tags) });
+                      }}
+                      placeholder="Anime, Driving"
+                    />
+                  </label>
+                </div>{/if}
+              <div class="scroll queue" bind:this={queueList}>
+                {#each queue.slice(queueStart, queueStart + queueSize) as s, i (s.id)}
+                  <button
+                    class:lit={song === s}
+                    onclick={() => load(queueStart + i, true)}
                   >
-                    {#if visibleTab === "Lyrics"}
-                      {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
-                    {:else if visibleTab === "Queue"}
-                      <div class="scroll queue" bind:this={queueList}>
-                        {#each queue.slice(queueStart, queueStart + queueSize) as s, i (s.id)}
-                          <button
-                            class:lit={song === s}
-                            onclick={() => load(queueStart + i, true)}
-                          >
-                            <Artwork
-                              {pixel}
-                              kind="thumbnail"
-                              sources={artwork(media, s, covers, true)}
-                            />
-                            <span>
-                              <strong>{s.title}</strong><small>
-                                {s.artist}
-                              </small>
-                            </span>
-                          </button>
-                        {/each}
-                      </div>
-                      <Pager
-                        label="Queue pages"
-                        page={queuePage}
-                        count={queue.length}
-                        size={queueSize}
-                        compact
-                        change={(p) => (queuePage = p)}
-                      />
-                    {:else}
-                      <p>
-                        {[song.genre, ...(song.moods || [])]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                      <label>
-                        Personal tags, separated by commas<input
-                          value={tags[song.id]?.join(", ") || ""}
-                          onchange={(e) => {
-                            tags[song.id] = e.currentTarget.value
-                              .split(",")
-                              .map((t) => t.trim())
-                              .filter(Boolean);
-                            profile?.save({ tags: JSON.stringify(tags) });
-                          }}
-                          placeholder="Anime, Driving"
-                        />
-                      </label>
-                    {/if}
-                  </div>{/key}
+                    <Artwork
+                      {pixel}
+                      kind="thumbnail"
+                      sources={artwork(media, s, covers, true)}
+                    />
+                    <span>
+                      <strong>{s.title}</strong><small>
+                        {s.artist}
+                      </small>
+                    </span>
+                  </button>
+                {/each}
               </div>
+              <Pager
+                label="Queue pages"
+                page={queuePage}
+                count={queue.length}
+                size={queueSize}
+                compact
+                tiny
+                change={(p) => (queuePage = p)}
+              />
+            </div>
+            <div class="lyricColumn">
+              <div class="listenHead">
+                <Icon name="Lyrics Studio" size={19} /><strong>Lyrics</strong>
+                {#if media && lyrics.length && !reviewing}
+                  <button
+                    title="Choose another recording on LRCLIB"
+                    onclick={() => (reviewing = true)}
+                  >
+                    Change version
+                  </button>
+                {/if}
+                {#if media}<label
+                    title="Find missing lyrics on LRCLIB during playback"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={automatic}
+                      onchange={(e) => setAutomatic(e.currentTarget.checked)}
+                    /> Auto-find
+                  </label>{/if}
+              </div>
+              {#if lyrics.length && !reviewing}
+                {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
+              {:else if reviewing}
+                {#key revision}
+                  <div class="matches">
+                    <div class="listenHead">
+                      <strong>{song.title}</strong><button
+                        onclick={() => (reviewing = false)}
+                      >
+                        Back
+                      </button>
+                    </div>
+                    {#await currentSearch()}<p>Searching LRCLIB…</p>
+                    {:then results}
+                      {#each results as r}
+                        <details>
+                          <summary>
+                            {r.artistName} · {r.trackName}<small>
+                              {r.albumName || "Single"} · {clock(r.duration)} · {r.synced
+                                ? "Synced"
+                                : "Plain"}
+                            </small>
+                          </summary>
+                          <pre>{r.syncedLyrics?.trim() || r.plainLyrics}</pre>
+                          <button
+                            class="gold"
+                            onclick={() =>
+                              useLyrics(
+                                r.syncedLyrics?.trim() || r.plainLyrics || "",
+                              )}
+                          >
+                            Use these lyrics
+                          </button>
+                        </details>
+                      {:else}<p>No matches on LRCLIB.</p>{/each}
+                    {:catch}<p>
+                        Could not reach LRCLIB. Try again later.
+                      </p>{/await}
+                  </div>
+                {/key}
+              {:else}
+                <div class="emptyLyrics">
+                  <Icon name="Lyrics Studio" size={34} />
+                  <p>
+                    {pendingLyrics || finding
+                      ? "Finding lyrics…"
+                      : "No lyrics available"}
+                  </p>
+                  {#if media && !pendingLyrics && !finding}
+                    <button
+                      class="gold"
+                      title="Search LRCLIB for this song"
+                      onclick={() => (reviewing = true)}
+                    >
+                      <Icon name="search" size={16} />Search lyrics by title
+                    </button>
+                  {/if}
+                </div>
+              {/if}
             </div>
           </div>
+        {:else if page === "Lyrics Studio"}
+          {#key revision}
+            <Studio
+              {song}
+              {cover}
+              {playing}
+              {pixel}
+              {duration}
+              {levels}
+              {audio}
+              {lines}
+              preview={lyrics}
+              bind:offset={timing}
+              {marks}
+              {storeMarks}
+              {finishMarks}
+              {toggle}
+              {originalLines}
+              bind:cuts
+              {savedCuts}
+              saved={savedTiming}
+              save={saveTiming}
+              {seek}
+              back={() => go("Now Playing")}
+            />
+          {/key}
         {:else if page === "Settings"}
           <div class="preferences">
             <div
@@ -1128,17 +1283,14 @@
                 <input
                   type="checkbox"
                   checked={automatic}
-                  onchange={(e) => {
-                    automatic = e.currentTarget.checked;
-                    profile?.save({ autoLyrics: JSON.stringify(automatic) });
-                    if (automatic) void autoFind();
-                  }}
-                /> Find missing synced lyrics automatically
+                  onchange={(e) => setAutomatic(e.currentTarget.checked)}
+                /> Find missing lyrics automatically
               </label>
               <p class="hint">
                 When playing a track without local or Navidrome lyrics, send its
-                title and, if needed, artist to LRCLIB. Only a single close
-                match is saved on this PC.
+                title and, if needed, artist to LRCLIB. The first matching title
+                is saved on this PC. Use Change version in Now Playing to pick
+                another recording.
               </p>
             </div>
             <p class="hint tray-hint">
@@ -1146,18 +1298,6 @@
               cassette to quit.
             </p>
           </div>
-        {:else if page === "Lyrics Studio"}
-          {#key revision}<Studio
-              {song}
-              bind:draft
-              bind:editing
-              bind:offset
-              {source}
-              original={originalText}
-              {save}
-              {seek}
-              position={() => audio.currentTime}
-            />{/key}
         {:else if page === "Presets"}
           <div class="form">
             <h2>Save a library search</h2>
