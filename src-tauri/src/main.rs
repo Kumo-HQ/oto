@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_name;
 mod controller;
+mod desktop;
 mod lyric_files;
 mod storage;
 use axum::{
@@ -353,6 +354,11 @@ fn main() {
                 .text("show", "Open Oto")
                 .text("toggle", "Play / Pause")
                 .separator()
+                .text("mini", "Toggle mini player")
+                .text("lyrics", "Toggle desktop lyrics")
+                .text("wave", "Toggle desktop waveform")
+                .text("edit", "Edit / lock overlays")
+                .separator()
                 .text("quit", "Quit Oto")
                 .build()?;
             TrayIconBuilder::new()
@@ -362,6 +368,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => app.exit(0),
+                    part @ ("mini" | "lyrics" | "wave" | "edit") => desktop::toggle(app, part),
                     "show" => show(app),
                     "toggle" => {
                         if let Some(w) = app.get_webview_window("main") {
@@ -387,7 +394,10 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.hide().is_ok() {
+                if window.label() == "mini" {
+                    api.prevent_close();
+                    desktop::toggle(window.app_handle(), "mini");
+                } else if window.label() == "main" && window.hide().is_ok() {
                     api.prevent_close()
                 }
             }
@@ -398,6 +408,10 @@ fn main() {
             lyrics,
             lyric_files::search_lyrics,
             lyric_files::export_lrc,
+            desktop::desktop_window,
+            desktop::desktop_monitors,
+            desktop::mini_action,
+            desktop::mini_height,
             controller::publish_player,
             storage::local_profile,
             storage::save_local,

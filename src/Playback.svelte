@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
   import { modes, type Mode, type Preferences } from "./music";
   export let prefs: Preferences;
@@ -33,32 +34,28 @@
   <div class="options">
     <label>
       Artist or album spacing
-      <select
+      <Dropdown
         value={prefs.gap}
-        onchange={(e) =>
-          configure({ ...prefs, gap: Number(e.currentTarget.value) })}
-      >
-        {#each [1, 2, 3, 5, 10] as n}<option value={n}>
-            {n}
-            {n === 1 ? "song" : "songs"} between
-          </option>{/each}
-      </select>
+        change={(v) => configure({ ...prefs, gap: Number(v) })}
+        options={[1, 2, 3, 5, 10].map((value) => ({
+          value,
+          label: value + (value === 1 ? " song" : " songs") + " between",
+        }))}
+      />
     </label>
     <label>
       Recent tracks in Smart Shuffle
-      <select
+      <Dropdown
         value={prefs.days}
-        onchange={(e) =>
-          configure({ ...prefs, days: Number(e.currentTarget.value) })}
-      >
-        {#each [0, 1, 7, 14, 30, 90] as n}<option value={n}>
-            {n === 0
+        change={(v) => configure({ ...prefs, days: Number(v) })}
+        options={[0, 1, 7, 14, 30, 90].map((value) => ({
+          value,
+          label:
+            value === 0
               ? "No delay"
-              : n === 1
-                ? "Delay for 1 day"
-                : "Delay for " + n + " days"}
-          </option>{/each}
-      </select>
+              : "Delay for " + value + (value === 1 ? " day" : " days"),
+        }))}
+      />
     </label>
   </div>
   <label class="cycle">

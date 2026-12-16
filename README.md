@@ -21,6 +21,18 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 
 **Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
 
+## Desktop
+
+Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray to toggle three independent features. They start off and Oto remembers your choices on this PC.
+
+- **Mini player** stays on top and accepts clicks. Drag the song title to move it. Use its buttons to change volume, skip tracks, pause, return to Oto or close the mini player. The small window icon beside Search also toggles it.
+- **Desktop lyrics** shows the previous, current and next lines when a track has timed lyrics.
+- **Waveform** displays live audio from Oto while music plays.
+
+In **Settings → Desktop overlays**, enable lyrics and waveform separately and choose a display for each. Select **Edit layout** to drag each overlay or resize it from the lower-right corner. **Lock** on either overlay saves both positions and allows clicks through to the apps underneath. You can also toggle editing from the tray. Oto starts with the layout locked. **Reset layout** restores the default sizes and positions on the selected displays. Desktop lyrics and the mini player scroll through three lines. Enable **Karaoke highlight** to sweep across each line between timestamps. This estimates progress within a line. In **Settings → Mini player**, select Default, Compact, Karaoke or Visualizer, then toggle artwork, lyrics, waveform, controls and progress individually. The window adjusts its height automatically. You can also hide the lyrics area for tracks without synced lyrics. **Mini player** and **Desktop overlays** each have independent karaoke and waveform settings. Choose Mirror, Skyline, Pixels or Ribbon, select a color palette and adjust sync strength from 25% to 250% to control visual sensitivity without changing volume.
+
+Closing Oto's main window leaves these views running. Choose **Quit Oto** in the tray to exit completely.
+
 ## Shuffle
 
 Choose a default in **Settings > Playback**. Click **Shuffle all** to include every matching track across all pages once per cycle. Right-click the player's shuffle button to change the current queue only. A saved search preset can use its own mode or follow the default.

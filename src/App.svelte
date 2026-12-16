@@ -27,6 +27,10 @@
   import Pager from "./Pager.svelte";
   import Artwork from "./Artwork.svelte";
   import { albumCovers, artwork } from "./artwork";
+  import { parts, layouts, miniLayout } from "./mini";
+  import WaveDesigner from "./WaveDesigner.svelte";
+  import { wavePrefs } from "./wave";
+  import Dropdown from "./Dropdown.svelte";
   import Icon from "./Icon.svelte";
   import { Profile } from "./profile";
 
@@ -745,6 +749,7 @@
       playing,
       volume: Math.round(volume * 100),
       time: Math.floor(time),
+      positionMs: Math.round(audio.currentTime * 1000),
       revision,
       cues: lyrics
         .slice(Math.max(0, current - 6), Math.max(0, current) + 7)
@@ -769,7 +774,285 @@
       lastPlayer = publishedArt = "";
     });
   }
+  type Overlay = "lyrics" | "wave";
+  type Part = "mini" | Overlay;
+  type DisplayInfo = {
+    id: string;
+    current: boolean;
+    width: number;
+    height: number;
+    resolution: string;
+  };
+  type Box = {
+    monitor: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  let displays: DisplayInfo[] = [];
+  let editing = false;
+  const layers: Overlay[] = ["lyrics", "wave"];
+  let boxes: Partial<Record<Overlay, Box>> = {};
+  function fit(view: Overlay, box?: Box) {
+    const d =
+      displays.find((m) => m.id === box?.monitor) ??
+      displays.find((m) => m.current) ??
+      displays[0];
+    if (!d) return;
+    const lyric = view === "lyrics";
+    const limit = (v: number, min: number, max: number) =>
+      Math.min(max, Math.max(min, Math.round(v)));
+    const width = limit(box?.width ?? (lyric ? 850 : 760), 240, d.width);
+    const height = limit(
+      box?.height ?? (lyric ? 160 : 72),
+      lyric ? 95 : 48,
+      d.height,
+    );
+    const inset = lyric ? 100 : 16;
+    return {
+      monitor: d.id,
+      width,
+      height,
+      x: limit(box?.x ?? (d.width - width) / 2, 0, d.width - width),
+      y: limit(
+        box?.y ?? (desktop.top ? inset : d.height - height - inset),
+        0,
+        d.height - height,
+      ),
+    };
+  }
+  function saveBoxes() {
+    localStorage.setItem("oto.overlayLayout", JSON.stringify(boxes));
+  }
+  function resetBox(v: Overlay, monitor?: string, keepSize = false) {
+    const base = fit(v, keepSize ? boxes[v] : undefined);
+    if (!base) return;
+    const target = displays.find((m) => m.id === monitor);
+    boxes[v] = fit(
+      v,
+      target
+        ? {
+            ...base,
+            monitor: target.id,
+            x: (target.width - base.width) / 2,
+            y: desktop.top
+              ? v === "lyrics"
+                ? 100
+                : 16
+              : target.height - base.height - (v === "lyrics" ? 100 : 16),
+          }
+        : base,
+    );
+    saveBoxes();
+    syncDesktop(v);
+  }
+  async function screens() {
+    displays = await invoke<DisplayInfo[]>("desktop_monitors");
+    for (const v of layers) boxes[v] = fit(v, boxes[v]);
+  }
+
+  let desktop = {
+    mini: false,
+    lyrics: false,
+    wave: false,
+    top: false,
+    miniLayout: miniLayout(),
+    miniAuto: false,
+    miniStyle: wavePrefs(),
+    overlayStyle: wavePrefs(),
+    miniKaraoke: false,
+    karaoke: false,
+    opacity: 1,
+  };
+  function saveDesktop() {
+    localStorage.setItem("oto.desktop", JSON.stringify(desktop));
+  }
+  let changes = Promise.resolve();
+  const pendingMoves = new Set<Part>();
+  function syncDesktop(view: Part, moving = false) {
+    if (!isTauri() || (moving && pendingMoves.has(view))) return;
+    if (moving) pendingMoves.add(view);
+    changes = changes.then(async () => {
+      if (moving) pendingMoves.delete(view);
+      try {
+        if (!displays.length) await screens();
+        await invoke("desktop_window", {
+          view,
+          enabled: desktop[view],
+          editing,
+          rect: view === "mini" ? null : (boxes[view] ?? null),
+          moving,
+        });
+      } catch {
+        error = "Could not update the desktop " + view + ".";
+      }
+      if (!moving) localStorage.setItem("oto.desktop", JSON.stringify(desktop));
+    });
+  }
+  function toggleDesktop(part: Part | "edit") {
+    if (part === "edit") {
+      if (!desktop.lyrics && !desktop.wave) return;
+      editing = !editing;
+      saveBoxes();
+      for (const v of layers) if (desktop[v]) syncDesktop(v);
+      return;
+    }
+    desktop[part] = !desktop[part];
+    if (!desktop.lyrics && !desktop.wave) {
+      editing = false;
+      saveBoxes();
+    }
+    syncDesktop(part);
+  }
+  function setupDesktop() {
+    if (!isTauri()) return;
+    const bus = new BroadcastChannel("oto-desktop");
+    const tray = (e: Event) => toggleDesktop((e as CustomEvent).detail);
+    window.addEventListener("oto-desktop", tray);
+    try {
+      const prefs = JSON.parse(localStorage.getItem("oto.desktop") || "{}");
+      for (const key of ["mini", "lyrics", "wave", "top"] as const)
+        desktop[key] = prefs[key] === true;
+      desktop.karaoke = prefs.karaoke === true;
+      desktop.miniKaraoke = (prefs.miniKaraoke ?? prefs.karaoke) === true;
+      desktop.miniLayout = miniLayout(prefs.miniLayout);
+      desktop.miniAuto = prefs.miniAuto === true;
+      desktop.miniStyle = wavePrefs(prefs.miniStyle);
+      desktop.overlayStyle = wavePrefs(prefs.overlayStyle);
+      if (prefs.opacity >= 0.25 && prefs.opacity <= 1)
+        desktop.opacity = Number(prefs.opacity);
+    } catch {
+      /* Use defaults. */
+    }
+    try {
+      const stored = JSON.parse(
+        localStorage.getItem("oto.overlayLayout") || "{}",
+      );
+      for (const v of layers) {
+        const b = stored[v];
+        if (b && [b.width, b.height, b.x, b.y].every(Number.isFinite))
+          boxes[v] = b;
+      }
+    } catch {}
+    for (const v of layers) syncDesktop(v);
+    window.addEventListener("focus", refreshDisplays);
+    async function refreshDisplays() {
+      const prev = JSON.stringify(displays);
+      await screens();
+      if (prev !== JSON.stringify(displays))
+        for (const v of layers) if (desktop[v]) syncDesktop(v);
+    }
+
+    syncDesktop("mini");
+    const buffer = new Uint8Array(1024);
+    bus.onmessage = ({ data }) => {
+      if (editing && data.lock) {
+        toggleDesktop("edit");
+        return;
+      }
+      if (editing && data.saveLayout) {
+        saveBoxes();
+        return;
+      }
+      const layer: Overlay = data.layout;
+      if (editing && layers.includes(layer) && desktop[layer]) {
+        const b = data.box;
+        if (b && [b.x, b.y, b.width, b.height].every(Number.isFinite)) {
+          boxes[layer] = fit(layer, b);
+          syncDesktop(layer, true);
+        }
+        return;
+      }
+      if (data.command && desktop.mini && !busy) {
+        switch (data.command) {
+          case "toggle":
+            toggle();
+            break;
+          case "next":
+            step(1);
+            break;
+          case "previous":
+            step(-1);
+            break;
+          case "volume-up":
+          case "volume-down":
+            audio.volume = volume = Math.max(
+              0,
+              Math.min(
+                1,
+                volume + (data.command === "volume-up" ? 0.05 : -0.05),
+              ),
+            );
+        }
+        return;
+      }
+      const view = data.request;
+      if (view !== "mini" && view !== "wave" && view !== "lyrics") return;
+      const t = audio.currentTime;
+      const timed = view === "wave" ? [] : lyrics.filter((l) => l.time >= 0);
+      const idx = timed.findLastIndex((l) => l.time <= t);
+      const line = timed[idx]?.text || "";
+      const bars: number[] = [];
+      if (
+        (view === "wave" || (view === "mini" && desktop.miniLayout.wave)) &&
+        playing &&
+        analyser
+      ) {
+        analyser.getByteTimeDomainData(buffer);
+        for (let j = 0; j < 1024; j += 8) {
+          let peak = 0;
+          for (let k = j; k < j + 8; k++)
+            peak = Math.max(peak, Math.abs(buffer[k] - 128));
+          bars.push(Math.max(0.04, Math.sqrt(peak / 128)));
+        }
+      }
+      bus.postMessage({
+        ...desktop,
+        hasLyrics: timed.length > 0,
+        editing,
+        box: view === "mini" ? null : boxes[view as Overlay],
+        idx,
+        rows: [-2, -1, 0, 1, 2].map((offset) => ({
+          id: idx + offset,
+          text: timed[idx + offset]?.text || "",
+          offset,
+        })),
+        fraction:
+          idx < 0
+            ? 0
+            : Math.min(
+                1,
+                Math.max(
+                  0,
+                  (t - timed[idx].time) /
+                    Math.max(
+                      0.01,
+                      (timed[idx + 1]?.time ?? duration) - timed[idx].time,
+                    ),
+                ),
+              ),
+        view,
+        playing,
+        title: song.title,
+        artist: song.artist,
+        pixel,
+        artId,
+        image: view === "mini" && data.artId !== artId ? image : undefined,
+        time: t,
+        duration,
+        line,
+        bars,
+      });
+    };
+    return () => {
+      bus.close();
+      window.removeEventListener("focus", refreshDisplays);
+      window.removeEventListener("oto-desktop", tray);
+    };
+  }
   onMount(() => {
+    const cleanupDesktop = setupDesktop();
     const reporter = window.setInterval(publish, 125);
     apiKey = localStorage.method === "key";
     loop = demoAudio();
@@ -785,6 +1068,7 @@
     return () => {
       cancelAnimationFrame(frame);
       URL.revokeObjectURL(loop);
+      cleanupDesktop?.();
       clearInterval(reporter);
       clearTimeout(labelTimer);
       navigator.mediaDevices?.removeEventListener("devicechange", nameOutput);
@@ -920,6 +1204,15 @@
           {page}
         </span>{/key}
     </h1>
+    {#if isTauri()}<button
+        class="miniToggle"
+        title="Toggle mini player"
+        aria-label="Toggle mini player"
+        aria-pressed={desktop.mini}
+        onclick={() => toggleDesktop("mini")}
+      >
+        <Icon name="mini" size={19} />
+      </button>{/if}
     <button
       class="find"
       onclick={searchLibrary}
@@ -1276,6 +1569,192 @@
                 </button>
               </div>
             </div>
+            {#if isTauri()}
+              {#snippet control(
+                id: Part | "karaoke" | "miniKaraoke",
+                label: string,
+                icon: string,
+              )}
+                <button
+                  class="effect"
+                  aria-label={label}
+                  aria-pressed={desktop[id]}
+                  onclick={() => {
+                    if (id === "karaoke" || id === "miniKaraoke") {
+                      desktop[id] = !desktop[id];
+                      saveDesktop();
+                    } else toggleDesktop(id);
+                  }}
+                >
+                  <Icon name={icon} size={22} /><strong>{label}</strong><span>
+                    {desktop[id] ? "On" : "Off"}
+                  </span>
+                </button>
+              {/snippet}
+              <div
+                class="desktopPrefs miniPrefs"
+                role="group"
+                aria-label="Mini player settings"
+              >
+                <h2><Icon name="mini" size={22} /> Mini player</h2>
+                <div class="desktopOptions">
+                  {@render control("mini", "Mini player", "Now Playing")}
+                  {#if desktop.mini && desktop.miniLayout.lyrics}{@render control(
+                      "miniKaraoke",
+                      "Karaoke highlight",
+                      "Lyrics Studio",
+                    )}{/if}
+                </div>
+                <p class="hint">Drag the title to move the floating player.</p>
+                <div class="miniConfig">
+                  <div class="miniPresets">
+                    <strong><Icon name="Presets" size={16} /> Layout</strong>
+                    {#each Object.entries(layouts) as [label, layout]}
+                      <button
+                        aria-pressed={parts.every(
+                          ({ id }) => desktop.miniLayout[id] === layout[id],
+                        )}
+                        onclick={() => {
+                          desktop.miniLayout = { ...layout };
+                          saveDesktop();
+                        }}
+                      >
+                        {label}
+                      </button>
+                    {/each}
+                  </div>
+                  <div class="miniParts">
+                    {#each parts as part}
+                      <button
+                        aria-pressed={desktop.miniLayout[part.id]}
+                        onclick={() => {
+                          desktop.miniLayout[part.id] =
+                            !desktop.miniLayout[part.id];
+                          saveDesktop();
+                        }}
+                      >
+                        <Icon name={part.icon} size={16} />{part.label}
+                      </button>
+                    {/each}
+                  </div>
+                  {#if desktop.miniLayout.lyrics}
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={desktop.miniAuto}
+                        onchange={(e) => {
+                          desktop.miniAuto = e.currentTarget.checked;
+                          saveDesktop();
+                        }}
+                      /> Hide lyrics when the song has no synced lines
+                    </label>
+                  {/if}
+                </div>
+                {#if desktop.miniLayout.wave}<WaveDesigner
+                    prefs={desktop.miniStyle}
+                    update={(v) => {
+                      desktop.miniStyle = v;
+                      saveDesktop();
+                    }}
+                  />{/if}
+              </div>
+              <div
+                class="desktopPrefs overlayPrefs"
+                role="group"
+                aria-label="Desktop overlays"
+              >
+                <h2><Icon name="monitor" size={22} /> Desktop overlays</h2>
+                <div class="desktopOptions">
+                  {@render control("lyrics", "Desktop lyrics", "Lyrics Studio")}
+                  {#if desktop.lyrics}{@render control(
+                      "karaoke",
+                      "Karaoke highlight",
+                      "sound",
+                    )}{/if}
+                  {@render control("wave", "Waveform", "waveform")}
+                </div>
+                {#if desktop.lyrics || desktop.wave}
+                  <div class="displayRow">
+                    {#each layers as v}
+                      {#if desktop[v]}
+                        <label>
+                          <b>
+                            <Icon name="monitor" size={16} />{v === "lyrics"
+                              ? "Lyrics"
+                              : "Waveform"} display
+                          </b>
+                          <Dropdown
+                            value={boxes[v]?.monitor}
+                            change={(id) => resetBox(v, id, true)}
+                            options={displays.map((m, i) => ({
+                              value: m.id,
+                              label:
+                                "Display " + (i + 1) + " · " + m.resolution,
+                            }))}
+                          />
+                        </label>
+                      {/if}
+                    {/each}
+                  </div>
+                  {#if desktop.wave}<WaveDesigner
+                      prefs={desktop.overlayStyle}
+                      update={(v) => {
+                        desktop.overlayStyle = v;
+                        saveDesktop();
+                      }}
+                    />{/if}
+                  <div class="desktopAdjust">
+                    <button
+                      aria-pressed={editing}
+                      onclick={() => toggleDesktop("edit")}
+                    >
+                      <Icon name="sliders" size={16} />{editing
+                        ? "Lock layout"
+                        : "Edit layout"}
+                    </button>
+                    <button
+                      onclick={() => {
+                        for (const v of layers)
+                          if (desktop[v]) resetBox(v, boxes[v]?.monitor);
+                      }}
+                    >
+                      <Icon name="repeat" size={16} /> Reset layout
+                    </button>
+                    <button
+                      onclick={() => {
+                        desktop.top = !desktop.top;
+                        for (const v of layers)
+                          if (desktop[v]) resetBox(v, boxes[v]?.monitor, true);
+                      }}
+                    >
+                      <Icon name="snap" size={16} /> Snap to {desktop.top
+                        ? "bottom"
+                        : "top"}
+                    </button>
+                    <label>
+                      <Icon name="drop" size={16} /> Opacity<input
+                        type="range"
+                        min="0.25"
+                        max="1"
+                        step=".05"
+                        value={desktop.opacity}
+                        oninput={(e) => {
+                          desktop.opacity = e.currentTarget.valueAsNumber;
+                          localStorage.setItem(
+                            "oto.desktop",
+                            JSON.stringify(desktop),
+                          );
+                        }}
+                      />{Math.round(desktop.opacity * 100)}%
+                    </label>
+                  </div>
+                  <p class="hint">
+                    {editing
+                      ? "Drag an overlay to move it or its lower-right corner to resize. Lock to restore click-through."
+                      : "Locked overlays let clicks pass through to other apps."}
+                  </p>
+                {/if}
+              </div>{/if}
             <Playback {prefs} {configure} />
             <div>
               <h2>Lyrics</h2>
@@ -1316,10 +1795,14 @@
             </label>
             <label>
               Shuffle mode
-              <select bind:value={presetMode}>
-                <option value="">Use playback default</option>
-                {#each modes as mode}<option value={mode}>{mode}</option>{/each}
-              </select>
+              <Dropdown
+                value={presetMode}
+                change={(v) => (presetMode = v as Mode | "")}
+                options={[
+                  { value: "", label: "Use playback default" },
+                  ...modes.map((value) => ({ value, label: value })),
+                ]}
+              />
             </label>
             <button
               class="gold"
