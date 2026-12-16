@@ -26,7 +26,22 @@
   import Artwork from "./Artwork.svelte";
   import { albumCovers, artwork } from "./artwork";
   import Icon from "./Icon.svelte";
-  import { shuffle, parseLyrics, stamp, demoAudio, type Track } from "./music";
+  import { Profile } from "./profile";
+  import Playback from "./Playback.svelte";
+  import {
+    albumKey,
+    plan,
+    modes,
+    defaults,
+    preferences,
+    type Mode,
+    type Context,
+    type Preferences,
+    parseLyrics,
+    stamp,
+    demoAudio,
+    type Track,
+  } from "./music";
   import "./style.css";
   const demo: Track = {
     title: "Midnight Rain",
@@ -112,40 +127,73 @@
   $: visibleTab = tab === "Lyrics" && !lyrics.length ? "Queue" : tab;
   let savedQueue: Track[] | undefined,
     lastSecond = -1;
+  let storageWarning = "",
+    profile: Profile | undefined;
+  let prefs: Preferences = { ...defaults },
+    queueMode: Mode = "Balanced",
+    context: Context = "Songs";
+  let overrides: Record<string, Mode> = {},
+    activePreset = "",
+    presetMode: Mode | "" = "";
+  let menu = false;
+  $: selectedMode =
+    activePreset && presets[activePreset] === query
+      ? overrides[activePreset] || prefs.mode
+      : prefs.mode;
+  function configure(next: Preferences) {
+    prefs = next;
+    profile?.save({ playback: JSON.stringify(prefs) });
+  }
+  function useProfile(next: Profile) {
+    profile = next;
+    prefs = preferences(next.read("playback") || {});
+    tags = next.read("tags") || {};
+    presets = next.read("presets") || {};
+    overrides = next.read("overrides") || {};
+    activePreset = "";
+    presetMode = "";
+    context = "Songs";
+    queueMode = prefs.mode;
+    shuffled = false;
+    savedQueue = undefined;
+    repeat = false;
+    audio.volume = volume = 0.55;
+    recover();
+  }
   function checkpoint(force = true) {
+    if (!profile) return;
     const second = Math.floor(time);
     if (!force && second === lastSecond) return;
     lastSecond = second;
-    try {
-      if (savedQueue !== queue) {
-        localStorage.setItem(
-          scope + "order",
-          JSON.stringify({
-            order: queue.map((t) => t.id),
-            original: shuffled ? original.map((t) => t.id) : null,
-          }),
-        );
-        savedQueue = queue;
-      }
-      localStorage.setItem(
-        scope + "resume",
-        JSON.stringify({ id: song.id, time, repeat, volume: audio.volume }),
-      );
-    } catch {
-      /* Playback can continue if storage is full. */
+    const changes: Record<string, string> = {
+      resume: JSON.stringify({
+        id: song.id,
+        time,
+        repeat,
+        volume: audio.volume,
+        queueMode,
+        context,
+      }),
+    };
+    if (savedQueue !== queue) {
+      changes.order = JSON.stringify({
+        order: queue.map((t) => t.id),
+        original: shuffled ? original.map((t) => t.id) : null,
+      });
+      savedQueue = queue;
     }
+    profile.checkpoint(changes);
   }
   function recover() {
     let index = 0,
       seconds = 0;
     try {
-      const state = JSON.parse(
-        localStorage.getItem(scope + "resume") || "null",
-      );
+      const state = profile?.read("resume");
       if (state && library.some((t) => t.id === state.id)) {
-        const saved = JSON.parse(
-          localStorage.getItem(scope + "order") || "null",
-        );
+        const saved = profile?.read("order");
+        if (modes.includes(state.queueMode)) queueMode = state.queueMode;
+        if (["Artists", "Albums"].includes(state.context))
+          context = state.context;
         const tracks = new Map(library.map((t) => [t.id, t]));
         const resolve = (ids: unknown) =>
           Array.isArray(ids)
@@ -178,6 +226,7 @@
     const target = Math.max(0, Math.min(seconds, duration || seconds));
     audio.currentTime = target;
     time = target;
+    profile?.anchor(target);
     checkpoint();
   }
   $: duration =
@@ -225,6 +274,7 @@
       offset = 0;
     }
     page = p;
+    activePreset = "";
     query = "";
 
     error = "";
@@ -338,19 +388,46 @@
     if (audio.paused) play();
     else audio.pause();
   }
-  function choose(list: Track[], index: number, random = false) {
+  function planned(list: Track[], mode: Mode, previous?: Track) {
+    return plan(list, { ...prefs, mode }, profile?.recent, context, previous);
+  }
+  function choose(
+    list: Track[],
+    index: number,
+    random = false,
+    view: Context = "Songs",
+    mode: Mode = selectedMode,
+  ) {
     original = list;
-    queue = random ? shuffle(list) : list;
+    context = view;
+    queueMode = mode;
+    queue = random ? planned(list, mode) : list;
     shuffled = random;
     go("Now Playing");
     load(index, true);
   }
-  function flip() {
-    shuffled = !shuffled;
-    queue = shuffled
-      ? [song, ...shuffle(original.filter((t) => t.id !== song.id))]
-      : original;
-    pos = queue.indexOf(song);
+  function flip(mode?: Mode) {
+    if (!profile || busy) return;
+    menu = false;
+    shuffled = !!mode || !shuffled;
+    if (shuffled) {
+      queueMode = mode || prefs.mode;
+      if (queueMode === "Album Shuffle") {
+        const albums = planned(original, queueMode);
+        // Start with the current release, leaving earlier tracks before the playhead.
+        const i = albums.findIndex((t) => albumKey(t) === albumKey(song));
+        queue = albums.slice(i).concat(albums.slice(0, i));
+      } else
+        queue = [
+          song,
+          ...planned(
+            original.filter((t) => t.id !== song.id),
+            queueMode,
+            song,
+          ),
+        ];
+    } else queue = original;
+    pos = queue.findIndex((t) => t.id === song.id);
     checkpoint();
     queuePage = Math.floor(pos / queueSize) + 1;
   }
@@ -360,12 +437,24 @@
       if (!confirm("Discard unsaved lyrics?")) return;
       editing = false;
     }
-    if (auto && !repeat && pos === queue.length - 1) return;
-    if (pos + n === queue.length && repeat && shuffled)
-      queue = shuffle(original);
+    if (auto && !repeat && pos === queue.length - 1) {
+      time = 0;
+      checkpoint();
+      return;
+    }
+    if (pos + n === queue.length && repeat && shuffled && prefs.reshuffle) {
+      queue = planned(original, queueMode, song);
+      if (
+        queue.length > 1 &&
+        queue[0].id === song.id &&
+        queueMode !== "Album Shuffle"
+      )
+        queue.push(queue.shift()!);
+    }
     load((pos + n + queue.length) % queue.length, true);
   }
   function load(i: number, start: boolean, seconds = 0) {
+    profile?.finish("skipped");
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
     song = queue[i];
@@ -384,7 +473,7 @@
     audio.preload = seconds ? "metadata" : "none";
     checkpoint();
     const version = ++revision;
-    const saved = localStorage.getItem(scope + "lyrics:" + song.id);
+    const saved = profile?.docs["lyrics:" + song.id] ?? null;
     source = draft = saved ?? (media ? "" : sample);
     if (media && saved === null)
       invoke<any[]>("lyrics", { id: song.id })
@@ -409,6 +498,9 @@
 
   async function signOut() {
     try {
+      audio.pause();
+      profile?.finish("interrupted");
+      await profile?.flush();
       await invoke("disconnect");
       location.reload();
     } catch (e) {
@@ -427,6 +519,7 @@
         url: string;
         user: string;
         apiKey: boolean;
+        cacheFailed: boolean;
         warning: string | null;
       } | null>("connect", {
         login: restore
@@ -451,15 +544,18 @@
       localStorage.method = apiKey ? "key" : "password";
       localStorage.server = url;
       localStorage.user = user;
+      audio.pause();
+      profile?.finish("interrupted");
+      await profile?.flush();
       scope = JSON.stringify([url, user]) + ":";
+      const next = await new Profile(scope, (m) => (storageWarning = m)).open();
       media = data.media;
       library = original = queue = data.songs;
-      shuffled = false;
-      tags = JSON.parse(localStorage[scope + "tags"] || "{}");
-      presets = JSON.parse(localStorage[scope + "presets"] || "{}");
-      recover();
+      useProfile(next);
       go("Library");
-      error = data.warning || "";
+      error =
+        data.warning ||
+        (data.cacheFailed ? "Local library cache unavailable." : "");
     } catch (e) {
       if (restore) {
         retry = true;
@@ -482,7 +578,7 @@
             "[" + stamp(Math.max(0, +m * 60 + +s + offset / 1000)) + "]",
         )
       : draft;
-    localStorage[scope + "lyrics:" + song.id] = source;
+    profile?.save({ ["lyrics:" + song.id]: source });
     offset = 0;
     tab = "Lyrics";
     go("Now Playing");
@@ -558,12 +654,13 @@
   onMount(() => {
     const reporter = window.setInterval(publish, 125);
     apiKey = localStorage.method === "key";
-    if (isTauri()) void connect(true);
     loop = demoAudio();
-    audio.volume = volume;
-    recover();
-    tags = JSON.parse(localStorage[scope + "tags"] || "{}");
-    presets = JSON.parse(localStorage[scope + "presets"] || "{}");
+    busy = true;
+    void new Profile(scope, (m) => (storageWarning = m)).open().then((next) => {
+      useProfile(next);
+      busy = false;
+      if (isTauri()) void connect(true);
+    });
     navigator.mediaDevices?.addEventListener("devicechange", nameOutput);
     window.addEventListener("oto-control", controls);
     window.addEventListener("oto-toggle", toggle);
@@ -579,7 +676,15 @@
   });
 </script>
 
-<svelte:window onkeydown={shortcut} />
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === "Escape") menu = false;
+    shortcut(e);
+  }}
+  onpointerdown={(e) => {
+    if (!(e.target as Element)?.closest(".shuffleControl")) menu = false;
+  }}
+/>
 
 <!-- svelte-ignore a11y_media_has_caption -->
 <audio
@@ -589,21 +694,31 @@
   ontimeupdate={() => {
     if (!audio.onloadedmetadata && audio.readyState >= 1 && !audio.seeking) {
       time = audio.currentTime;
+      profile?.sample(time, audio.duration || song.duration);
       checkpoint(false);
     }
   }}
   onvolumechange={() => checkpoint()}
   onplaying={() => {
     playing = true;
+    profile?.start(
+      song.id,
+      audio.currentTime,
+      audio.duration || song.duration || 0,
+    );
     nameOutput();
     cancelAnimationFrame(frame);
     draw();
   }}
   onpause={() => {
     playing = false;
+    profile?.finish("paused");
     checkpoint();
   }}
-  onended={() => step(1, true)}
+  onended={() => {
+    profile?.finish("completed");
+    step(1, true);
+  }}
   onerror={() =>
     (error = "Audio unavailable. Check the stream or choose another song.")}
 ></audio>
@@ -638,6 +753,7 @@
           onclick={() => {
             go("Library");
             if (page === "Library") {
+              activePreset = name;
               query = presets[name];
               browser?.reset("Songs", query);
             }
@@ -703,7 +819,9 @@
           : "Local demo"}
     </button>
   </header>
-  {#if error}<div role="alert">{error}</div>{/if}
+  {#if error || storageWarning}<div role="alert">
+      {error || storageWarning}
+    </div>{/if}
   <div class="layers pages">
     {#key page}
       <section inert={busy} in:dissolve={true} out:dissolve={false}>
@@ -781,7 +899,7 @@
                               .split(",")
                               .map((t) => t.trim())
                               .filter(Boolean);
-                            localStorage[scope + "tags"] = JSON.stringify(tags);
+                            profile?.save({ tags: JSON.stringify(tags) });
                           }}
                           placeholder="Anime, Driving"
                         />
@@ -941,6 +1059,7 @@
                 </button>
               </div>
             </div>
+            <Playback {prefs} {configure} />
             <p class="hint tray-hint">
               Closing the window keeps Oto in the system tray. Right-click the
               cassette to quit.
@@ -985,17 +1104,34 @@
               words must match.
             </p>
             <label>
-              Preset name<input bind:value={preset} placeholder="Late Night" />
+              Preset name<input
+                id="presetName"
+                bind:value={preset}
+                placeholder="Late Night"
+              />
             </label><label>
               Search<input bind:value={query} placeholder="Japanese anime" />
+            </label>
+            <label>
+              Shuffle mode
+              <select bind:value={presetMode}>
+                <option value="">Use playback default</option>
+                {#each modes as mode}<option value={mode}>{mode}</option>{/each}
+              </select>
             </label>
             <button
               class="gold"
               disabled={!preset.trim() || !query.trim()}
               onclick={() => {
                 presets = { ...presets, [preset.trim()]: query };
-                localStorage[scope + "presets"] = JSON.stringify(presets);
+                if (presetMode) overrides[preset.trim()] = presetMode;
+                else delete overrides[preset.trim()];
+                profile?.save({
+                  presets: JSON.stringify(presets),
+                  overrides: JSON.stringify(overrides),
+                });
                 preset = "";
+                presetMode = "";
                 query = "";
               }}
             >
@@ -1007,15 +1143,33 @@
                 <button
                   onclick={() => {
                     go("Library");
+                    activePreset = name;
                     query = q;
                   }}
                 >
                   {name} · {q}
+                  {#if overrides[name]}<small> / {overrides[name]}</small>{/if}
+                </button><button
+                  aria-label={"Edit preset " + name}
+                  onclick={() => {
+                    preset = name;
+                    query = q;
+                    presetMode = overrides[name] || "";
+                    document
+                      .querySelector<HTMLInputElement>("#presetName")
+                      ?.focus();
+                  }}
+                >
+                  Edit
                 </button><button
                   onclick={() => {
                     delete presets[name];
                     presets = { ...presets };
-                    localStorage[scope + "presets"] = JSON.stringify(presets);
+                    delete overrides[name];
+                    profile?.save({
+                      presets: JSON.stringify(presets),
+                      overrides: JSON.stringify(overrides),
+                    });
                   }}
                 >
                   Remove
@@ -1038,6 +1192,7 @@
             {tags}
             bind:query
             {choose}
+            {selectedMode}
           />
         {/if}
       </section>
@@ -1069,9 +1224,34 @@
       <Artwork sources={cover} kind="mini" {pixel} {sampleCover} />
       <span><strong>{song.title}</strong><small>{song.artist}</small></span>
     </button>
-    <button title="Shuffle" class:lit={shuffled} onclick={flip}>
-      <Icon name="shuffle" />
-    </button>
+    <div class="shuffleControl">
+      {#if menu}
+        <div class="modeMenu" role="group" aria-label="Shuffle this queue">
+          <strong>This queue only</strong>
+          {#each modes as mode}
+            <button
+              aria-pressed={shuffled && mode === queueMode}
+              onclick={() => flip(mode)}
+            >
+              {mode}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <button
+        aria-label="Shuffle"
+        title={shuffled ? "Turn off " + queueMode : "Shuffle · " + prefs.mode}
+        class:lit={shuffled}
+        aria-pressed={shuffled}
+        onclick={() => flip()}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          menu = !menu;
+        }}
+      >
+        <Icon name="shuffle" />
+      </button>
+    </div>
     <button title="Previous" onclick={() => step(-1)}>
       <Icon name="prev" size={18} />
     </button>

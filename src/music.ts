@@ -95,3 +95,188 @@ export function demoAudio() {
   );
   return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
 }
+
+export const modes = [
+  "Balanced",
+  "True Random",
+  "Discovery",
+  "Album Shuffle",
+  "Smart Shuffle",
+] as const;
+export type Mode = (typeof modes)[number];
+export type Context = "Songs" | "Artists" | "Albums";
+export type Preferences = {
+  mode: Mode;
+  gap: number;
+  days: number;
+  reshuffle: boolean;
+};
+export const defaults: Preferences = {
+  mode: "Balanced",
+  gap: 1,
+  days: 7,
+  reshuffle: true,
+};
+export function preferences(raw?: Partial<Preferences>): Preferences {
+  return {
+    mode: raw?.mode && modes.includes(raw.mode) ? raw.mode : defaults.mode,
+    gap: [1, 2, 3, 5, 10].includes(raw?.gap ?? 0) ? raw!.gap! : 1,
+    days: [0, 1, 7, 14, 30, 90].includes(raw?.days ?? -1) ? raw!.days! : 7,
+    reshuffle: raw?.reshuffle !== false,
+  };
+}
+
+const artistKey = (t: Track) =>
+  t.artistId || t.artists?.[0]?.id || t.artist || "";
+export const albumKey = (t: Track) =>
+  t.albumId ||
+  (t.album ? JSON.stringify([t.albumArtist || t.artist, t.album]) : t.id);
+type Bucket = { items: Track[]; tie: number };
+
+// A max heap avoids scanning every artist for every song in a large library.
+function spread(
+  items: Track[],
+  key: (t: Track) => string,
+  gap: number,
+  rank: (t: Track) => number,
+  random: () => number,
+  previous?: Track,
+) {
+  const groups = new Map<string, Bucket>();
+  for (const song of items) {
+    const id = key(song);
+    let group = groups.get(id);
+    if (!group) groups.set(id, (group = { items: [], tie: random() }));
+    group.items.push(song);
+  }
+  const heap: Bucket[] = [],
+    held: Bucket[] = [];
+  const compare = (a: Bucket, b: Bucket) =>
+    a.items.length - b.items.length ||
+    rank(b.items[b.items.length - 1]) - rank(a.items[a.items.length - 1]) ||
+    a.tie - b.tie;
+  function push(g: Bucket) {
+    let i = heap.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (compare(heap[parent], g) >= 0) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = g;
+  }
+  function pop(remaining: number) {
+    // Vary the artist at the front when there's enough room to satisfy the
+    // cooldown. Keep the largest group first when it risks filling the tail.
+    const urgent = (heap[0].items.length - 1) * (gap + 1) + 1;
+    if (
+      heap.length > gap + 1 &&
+      remaining > urgent + gap &&
+      !rank(heap[0].items.at(-1)!)
+    ) {
+      const i = Math.floor(random() * heap.length);
+      if (!rank(heap[i].items.at(-1)!)) {
+        const selected = heap[i];
+        // Removing an arbitrary leaf would break heap order. Promote it
+        // through its ancestors, then remove the root normally.
+        for (let j = i; j > 0; j = (j - 1) >> 1) heap[j] = heap[(j - 1) >> 1];
+        heap[0] = selected;
+      }
+    }
+    const first = heap[0],
+      tail = heap.pop()!;
+    if (heap.length) {
+      let i = 0;
+      while (i * 2 + 1 < heap.length) {
+        let child = i * 2 + 1;
+        if (
+          child + 1 < heap.length &&
+          compare(heap[child + 1], heap[child]) > 0
+        )
+          child++;
+        if (compare(tail, heap[child]) >= 0) break;
+        heap[i] = heap[child];
+        i = child;
+      }
+      heap[i] = tail;
+    }
+    return first;
+  }
+  for (const [id, g] of groups) {
+    g.items.sort((a, b) => rank(b) - rank(a));
+    if (previous && id === key(previous)) held.push(g);
+    else push(g);
+  }
+  const out: Track[] = [];
+  while (out.length < items.length) {
+    while (held.length && (held.length > gap || !heap.length)) {
+      const g = held.shift()!;
+      if (g.items.length) push(g);
+      if (heap.length && held.length <= gap) break;
+    }
+    const g = pop(items.length - out.length);
+    out.push(g.items.pop()!);
+    g.tie = random();
+    held.push(g);
+  }
+  return out;
+}
+
+export function plan(
+  list: Track[],
+  prefs: Preferences,
+  recent: Record<string, number> = {},
+  context: Context = "Songs",
+  previous?: Track,
+  random = Math.random,
+  now = Date.now(),
+) {
+  const unique = Array.from(new Map(list.map((t) => [t.id, t])).values());
+  const { mode, gap, days } = prefs;
+  if (mode === "Album Shuffle") {
+    const groups = new Map<string, Track[]>();
+    for (const t of unique) {
+      const id = albumKey(t);
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id)!.push(t);
+    }
+    const albums = shuffle([...groups.values()], random);
+    if (
+      previous &&
+      albums.length > 1 &&
+      albumKey(albums[0][0]) === albumKey(previous)
+    )
+      albums.push(albums.shift()!);
+    return albums.flatMap((a) =>
+      a.sort(
+        (a, b) =>
+          (a.discNumber || 1) - (b.discNumber || 1) ||
+          (a.track || 0) - (b.track || 0),
+      ),
+    );
+  }
+  const all = shuffle(unique, random);
+  const cutoff = now - days * 86400000;
+  const rank = (t: Track) => {
+    const stamp = Object.hasOwn(recent, t.id) ? recent[t.id] : 0;
+    if (!stamp) return 0;
+    if (mode === "Discovery") return stamp;
+    return mode === "Smart Shuffle" && days && stamp >= cutoff ? stamp : 0;
+  };
+  if (mode === "Discovery") return all.sort((a, b) => rank(a) - rank(b));
+  if (mode === "True Random") return all;
+  const oneAlbum =
+    context === "Albums" || all.every((t) => albumKey(t) === albumKey(all[0]));
+  if (oneAlbum) return all.sort((a, b) => rank(a) - rank(b));
+  const oneArtist =
+    context === "Artists" ||
+    all.every((t) => artistKey(t) === artistKey(all[0]));
+  return spread(
+    all,
+    oneArtist ? albumKey : artistKey,
+    gap,
+    rank,
+    random,
+    previous,
+  );
+}

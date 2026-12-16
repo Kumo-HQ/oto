@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_name;
 mod controller;
+mod storage;
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -216,7 +217,9 @@ async fn connect(
             forget(&app)?;
         }
     }
-    let result = json!({"media":media,"songs":songs,"user":s.login.user,"url":s.login.url,"apiKey":s.login.api_key,"warning":warning});
+    let profile = format!("{}:", json!([s.login.url, s.login.user]));
+    let cache_failed = storage::cache(&app, &profile, &songs).is_err();
+    let result = json!({"media":media,"songs":songs,"user":s.login.user,"url":s.login.url,"apiKey":s.login.api_key,"warning":warning,"cacheFailed":cache_failed});
     *state.current.lock().unwrap() = Some(Arc::new(s));
     Ok(result)
 }
@@ -313,6 +316,7 @@ fn take_controls(state: tauri::State<Transport>) -> Vec<String> {
 
 fn main() {
     tauri::Builder::default()
+        .manage(storage::Store::default())
         .manage(Transport(Mutex::new(
             command(std::env::args()).into_iter().collect(),
         )))
@@ -392,6 +396,8 @@ fn main() {
             disconnect,
             lyrics,
             controller::publish_player,
+            storage::local_profile,
+            storage::save_local,
             take_controls,
             audio_name::name_audio
         ])

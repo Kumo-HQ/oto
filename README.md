@@ -19,7 +19,27 @@ Launch `src-tauri/target/release/oto.exe`. Close the window to keep listening fr
 
 Open **Settings**, enter the server base URL without `/rest`, and choose a username and password or an API key. API keys require a server that supports `tokenInfo`. Use HTTPS for remote connections. Oto indexes songs through paginated `search3` requests and requests MP3 streams on demand. Seeking depends on server support.
 
-**Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server URL, username, personal tags, presets, and lyric edits remain in local WebView storage after sign-out. Oto stores queue IDs, playback position, shuffle order, repeat and volume locally per server and user, including after sign-out. After syncing, it restores the track paused. The library index stays in memory.
+**Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
+
+## Shuffle
+
+Choose a default in **Settings > Playback**. Click **Shuffle all** to include every matching track across all pages once per cycle. Right-click the player's shuffle button to change the current queue only. A saved search preset can use its own mode or follow the default.
+
+| Mode | Play order |
+| --- | --- |
+| Balanced | Spaces artists where possible. Within an artist it spaces albums. Within one album it shuffles freely. |
+| True Random | Gives each track an equal chance at each position. |
+| Discovery | Starts with unheard tracks, then plays the least recently heard first. |
+| Album Shuffle | Randomizes releases and preserves disc and track order within each release. |
+| Smart Shuffle | Combines spacing with a preference for tracks outside the recent listening window. |
+
+Adjust the spacing, recent listening window and whether to generate a new order on repeat in Playback. Spacing relaxes when there are too few choices. No selection is capped.
+
+## Local data
+
+Oto stores metadata, tags, presets, lyric edits, playback settings, queue order, position and listening history in %LOCALAPPDATA%\music.oto.desktop\oto.sqlite3, separated by server and username. These records survive sign-out. Existing WebView data is imported on first use and retained as a backup. Credentials stay separate in Windows Credential Manager.
+
+Listening history stays on this PC. Discovery and Smart Shuffle count a track after 30 seconds of playback or half its duration, whichever comes first. Seeking forward does not add listening time. The database records elapsed playback and how a listen ended so future statistics can distinguish skips from completed tracks.
 
 ## Listening
 

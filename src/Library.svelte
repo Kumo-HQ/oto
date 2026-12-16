@@ -8,13 +8,20 @@
   export let pixel: boolean;
   let page = 1;
   import { fade } from "svelte/transition";
-  import type { Track } from "./music";
+  import type { Track, Mode } from "./music";
   import { groupsFor, matchSongs, type View, type Group } from "./library";
   export let library: Track[];
   export let tags: Record<string, string[]>;
   export let media: string;
   export let query: string;
-  export let choose: (list: Track[], index: number, random?: boolean) => void;
+  export let choose: (
+    list: Track[],
+    index: number,
+    random?: boolean,
+    context?: View,
+    mode?: Mode,
+  ) => void;
+  export let selectedMode: Mode;
   let view: View = "Songs",
     selected: Group | null = null,
     previous = "",
@@ -117,14 +124,15 @@
     {#if showSongs}
       {#if selected}<button
           disabled={!songs.length}
-          onclick={() => choose(songs, 0)}
+          onclick={() => choose(songs, 0, false, view)}
         >
           Play
         </button>{/if}
       <button
         class="gold"
         disabled={!songs.length}
-        onclick={() => choose(songs, 0, true)}
+        title={"Shuffle · " + selectedMode}
+        onclick={() => choose(songs, 0, true, view, selectedMode)}
       >
         <Icon name="shuffle" size={18} />{selected ? "Shuffle" : "Shuffle all"}
       </button>
@@ -139,7 +147,10 @@
           </span>
         </div>
         {#each songs.slice(start, start + pageSize) as s, i (s.id)}
-          <button class="track" onclick={() => choose(songs, start + i)}>
+          <button
+            class="track"
+            onclick={() => choose(songs, start + i, false, view)}
+          >
             <strong>
               <Artwork
                 kind="thumbnail"

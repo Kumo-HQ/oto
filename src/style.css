@@ -740,3 +740,47 @@ button.effect:focus-visible {
     padding: 12px 14px;
   }
 }
+
+select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  padding: 10px 40px 10px 13px;
+  font: inherit;
+  color: #fff0de;
+  background: #261a25 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 8'%3E%3Cpath fill='%23ffc376' d='M0 0h4v2h2v2h2V2h2V0h4v2h-2v2h-2v2H8v2H6V6H4V4H2V2H0z'/%3E%3C/svg%3E") right 14px center / 14px 8px no-repeat;
+  border: 1px solid #79505a;
+  border-radius: 9px;
+  box-shadow: inset 0 1px #ffffff0a, 0 2px #160f18;
+  cursor: pointer;
+  transition: border-color .16s, background-color .16s;
+}
+select:hover { background-color: #352331; border-color: #bd805d }
+select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+select option { background: #291c29; color: #fff0de }
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select }
+  select { display: flex; align-items: center }
+  select::picker-icon { display: none }
+  select::picker(select) {
+    margin-block: 5px;
+    padding: 5px;
+    background: #291c29;
+    border: 1px solid #79505a;
+    border-radius: 10px;
+    box-shadow: 0 10px 30px #0008;
+  }
+  select option { padding: 9px 10px; border-radius: 6px }
+  select option:checked { color: var(--gold); background: #503034 }
+  select option:is(:hover, :focus-visible) { background: #633b40; color: #fff0de }
+}
+.shuffleControl {position:relative;display:flex}
+.modeMenu {
+  position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);
+  width:198px;display:grid;gap:3px;z-index:10;background:#2b1b28;border:1px solid #64414e;
+  border-radius:12px;padding:8px;box-shadow:0 10px 36px #0009;
+}
+.modeMenu strong {font-size:13px;color:#d5bbc5;padding:8px 12px}
+.modeMenu button {text-align:left;font-size:15px}
+.modeMenu button[aria-pressed=true]{background:#503034;color:var(--gold)}
