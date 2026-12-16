@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Publish from "./Publish.svelte";
+  export let connected = false;
   import Disc from "./Disc.svelte";
   import Lyrics from "./Lyrics.svelte";
   import { stamp, type Track } from "./music";
@@ -409,7 +411,11 @@
           >
             Cancel
           </button>
-          <button class="gold" disabled={!dirty} onclick={save}>
+          {#if connected}<Publish {song} lines={preview} {dirty} />{/if}<button
+            class="gold"
+            disabled={!dirty}
+            onclick={save}
+          >
             Save timing
           </button>{/if}
       </div>

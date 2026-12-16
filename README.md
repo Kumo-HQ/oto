@@ -21,6 +21,12 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 
 **Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
 
+## Publish synced lyrics
+
+[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager. Use HTTPS for remote servers.
+
+In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**. Check the audio path relative to the shared folder, preview the LRC and confirm. Navidrome may supply a virtual path. If real paths are unavailable, enter the relative filename manually. The bridge backs up existing lyrics, and Oto reads the server's synced lyrics back for verification. Uploads are always manual.
+
 ## Desktop
 
 Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray to toggle three independent features. They start off and Oto remembers your choices on this PC.

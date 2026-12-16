@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_name;
+mod bridge;
 mod controller;
 mod desktop;
 mod lyric_files;
@@ -408,6 +409,9 @@ fn main() {
             lyrics,
             lyric_files::search_lyrics,
             lyric_files::export_lrc,
+            bridge::bridge_config,
+            bridge::bridge_path,
+            bridge::bridge_sync,
             desktop::desktop_window,
             desktop::desktop_monitors,
             desktop::mini_action,

@@ -132,6 +132,7 @@
       if (version === revision) finding = false;
     }
   }
+  import BridgeSettings from "./BridgeSettings.svelte";
   import Playback from "./Playback.svelte";
   import {
     albumKey,
@@ -1467,6 +1468,7 @@
         {:else if page === "Lyrics Studio"}
           {#key revision}
             <Studio
+              connected={!!media}
               {song}
               {cover}
               {playing}
@@ -1826,7 +1828,10 @@
                   </p>
                 {/if}
               </div>{/if}
-            <Playback {prefs} {configure} />
+            {#if media && isTauri()}<BridgeSettings />{/if}<Playback
+              {prefs}
+              {configure}
+            />
             <div>
               <h2>Lyrics</h2>
               <label>
