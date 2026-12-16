@@ -1,8 +1,16 @@
 # Oto
 
-Oto is a Windows desktop player for Navidrome. Browse a collection of pixel-art CDs, shuffle your entire library, and follow time-synced lyrics. A built-in instrumental demo works without a server.
+Oto is a Windows desktop player for Navidrome. Shuffle your entire library, follow lyrics as you listen, and let each song set the mood with animated pixel art. Try the built-in instrumental demo without a server.
 
-![Oto playing the built-in Midnight Rain demo with timed lyrics and a pixel-art CD](docs/now-playing.png)
+[Build on Windows](#build-on-windows) · [Connect to Navidrome](#connect-to-navidrome) · [Desktop overlays](#desktop)
+
+![Now Playing with Auto-find enabled, a pixel-art CD and the current line highlighted under shooting stars](docs/now-playing.png)
+
+- **[Automatic lyrics](#lyrics-in-now-playing)** checks saved lyrics and Navidrome first. Turn on Auto-find to search LRCLIB for missing lyrics as you play each song.
+- **[Lyrics Studio](#lyrics-studio)** lets you drag the whole timeline, adjust one line, or tap along to create timestamps from plain text.
+- **[Emotion tags](#local-emotions)** bring 14 animated scenes to the player, mini player and desktop overlays. Pick tags yourself or let Music2Emo suggest them on your PC.
+
+*Screenshots use the Midnight Rain demo with sample connection, lyrics and emotion data.*
 
 ## Build on Windows
 
@@ -34,13 +42,17 @@ In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**.
 
 ## Local emotions
 
-Open **Now Playing → Manage tags** or click a tag. Save personal tags and emotions per account. Added emotions take priority over predictions. Removed emotions remain hidden after re-analysis. Local tags participate in library search. **Save tags** keeps changes on this PC.
+Open **Now Playing → Manage tags** or click a tag. Try `sakura` for falling blossoms over Mount Fuji, `retro` for a neon highway, or `dream` for the northern lights. Turn on **Dynamic atmosphere** and **Emotion effects** in Settings to see the scene.
+
+![Manage tags showing sample energy and positivity scores, editable emotions and Sakura Garden behind the dialog](docs/emotion-tags.png)
+
+Music2Emo can suggest emotions and estimate energy and positivity as you listen. Your added emotions take priority, and removed ones stay hidden after re-analysis. **Save tags** stores changes in your local profile. You can search your library by these tags.
 
 Enable **Settings → Automatic publishing → Auto-sync emotion tags** to publish on playback, completed analysis and saved corrections. This is off by default. Additional file emotions require manual review unless explicitly removed. In **Manage tags**, click the top-right tick to recheck without writing. **Waiting for scan** means the file is saved. **Verified in Navidrome** means a fresh song lookup matched the Oto emotions.
 
 For optional per-song publishing, enable `OTO_ENABLE_EMOTIONS=true` in the Bridge 0.4.0 container and recreate it. In Manage tags choose **Sync emotions**, review the MP3 path and before/after lists, then **Save and sync**. This replaces the file’s Oto emotion tags, including clearing them when the new list is empty. The bridge backs up the MP3 first. Existing unrelated moods are preserved. Navidrome reads the new moods after scanning. Personal tags, scores and correction history stay local. Use supported ID3v2.4 MP3s and lowercase ASCII emotion names with digits or hyphens.
 
-On Windows x64, choose **Settings → Emotions → Download analyzer**. Allow 5 GB free and keep Oto open. This installs a private CPU runtime under the app data folder in `AnalyzerSetup`, using uv, Python, PyPI and PyTorch libraries, GitHub and Hugging Face. Oto verifies the setup tool and model files against pinned SHA-256 hashes before use. If interrupted, retry from Settings. Existing installations are retained. Analysis runs locally. Dynamic atmosphere and Emotion effects together control the effects on the main screen, mini player, desktop overlays and connected displays.
+On Windows x64, choose **Settings → Emotions → Download analyzer**. Allow 5 GB free and keep Oto open. This installs a private CPU runtime under the app data folder in `AnalyzerSetup`, using uv, Python, PyPI and PyTorch libraries, GitHub and Hugging Face. Oto verifies the setup tool and model files against pinned SHA-256 hashes before use. If interrupted, retry from Settings. Existing installations are retained. Analysis runs locally.
 
 The manually installed Windows worker expects a trusted Python environment under `%LOCALAPPDATA%\music.oto.desktop\Analyzer\env` and [Music2Emotion](https://github.com/AMAAI-Lab/Music2Emotion/tree/c5f7984f78d9928b841f25bd05a47377c12c58ca) under the adjacent `Music2Emotion` folder, with the [MERT-v1-95M](https://huggingface.co/m-a-p/MERT-v1-95M/tree/12af15fef9d0ac838c3f475bfbbf26d2060dd4f5) Transformers checkpoint and Python files in `mert95`. The worker runs Python code from these directories. Use only trusted dependencies. Models are not bundled.
 
@@ -91,9 +103,11 @@ Listening history stays on this PC. Discovery and Smart Shuffle count a track af
 
 ## Lyrics in Now Playing
 
-The queue stays below the CD on the left. The right column shows saved lyrics or lyrics from Navidrome. If neither is available, choose **Search lyrics by title** to review [LRCLIB](https://lrclib.net/docs) matches. Expand a recording and choose **Use these lyrics** to save it on this PC. Searches try alternative Chinese title spellings using OpenCC. See [OpenCC notices](public/opencc-notices.txt).
+Turn on **Auto-find** in Now Playing or **Settings → Lyrics**. When you play a song, Oto checks this PC, then Navidrome. If neither has lyrics, Oto searches [LRCLIB](https://lrclib.net/docs) and saves the first matching title locally. Only tracks you play trigger a lookup. [Publishing to Navidrome](#publish-synced-lyrics) is a separate option.
 
-**Settings > Lyrics** enables optional online matching for missing lyrics during playback. Saved lyrics take priority, followed by Navidrome. Online search sends the song title and sometimes the artist to LRCLIB. The search uses a separate HTTPS client without Navidrome credentials. Auto-find saves the first result with a matching title, including normalized title variants. Artist, album, timing and duration help rank recordings. If the wrong version plays, choose **Change version** in Now Playing. When lyrics are missing, use **Now Playing > Search lyrics by title** to review the results in place. **Auto-find** controls playback lookup for the signed-in profile. Only songs you play are eligible for automatic lookup.
+If you hear a different recording, choose **Change version**. If there are no lyrics yet, choose **Search lyrics by title**. Edit the title or artist, expand a result, then choose **Use these lyrics**. For lines that appear too early or too late, open [Lyrics Studio](#lyrics-studio).
+
+Online lookup sends the title and sometimes the artist to LRCLIB through a separate HTTPS client without Navidrome credentials. Oto uses artist, album, timing and duration to rank recordings. It also tries alternate Chinese spellings with OpenCC. See [OpenCC notices](public/opencc-notices.txt).
 
 In **Now Playing**, open **Change version** and choose **No version is correct** below the results to hide this song’s lyrics and pause automatic matching and publishing for this local profile. Your edits remain available. Choose **Undo rejection** or manually select a replacement to resume.
 
@@ -101,11 +115,24 @@ Rejection alone leaves the server untouched. For a recorded upload, **Undo serve
 
 ## Lyrics Studio
 
-For plain lyrics, open Lyrics Studio and press **Space** or **Mark line** at the first word of each highlighted line. Each new mark ends the previous block. Oto saves progress on this PC. **Undo** removes the last mark and seeks to two seconds before it. After the final line, choose **Save timeline** to enable synced playback and individual timing adjustments.
+### Adjust synced lyrics
 
-Open Lyrics Studio while a song with synced lyrics is playing. Both lanes follow the same playhead. The audio lane fills in as you listen. Click it to seek. Drag the text to shift all lyrics. Drag a divider right to extend the previous line and delay the next one, or left to start it earlier. Later timestamps stay fixed. The timing controls apply to the selected divider until you choose **All lyrics**. Zoom for finer control. The arrow keys adjust by 50 ms or 10 ms with Shift when the lyrics lane has focus.
+Open **Lyrics Studio** while the song plays. The audio waveform fills in as you listen. The gold playhead shows where you are in both lanes.
 
-Choose **Save timing** to remember the offset for this track on this PC. The original timestamps stay intact. **Reset** previews zero offset. Save to keep the reset. Leaving the page or changing tracks discards unsaved adjustments.
+![Lyrics Studio with the audio waveform above editable lyric blocks and a 0.30-second delay applied to all lines](docs/lyrics-studio.png)
+
+- **Every line is early or late.** Drag the lyric blocks together. For example, if the words appear 0.30 seconds early, move **All lyrics** to **+0.30 s**.
+- **Only one transition is off.** Drag the divider between two lines. Moving it right extends the previous line and delays the next. Later timestamps stay fixed.
+
+Click the audio lane to seek. Zoom in for finer control. With the lyrics lane focused, use the arrow keys for 50 ms steps or hold **Shift** for 10 ms steps. Choose **All lyrics** to return from a selected divider to the whole track.
+
+Choose **Save timing** before leaving the page or changing songs. Oto keeps the original timestamps on this PC. **Reset** previews the original timing. Save to keep the reset.
+
+### Time plain lyrics by ear
+
+![Lyrics Studio in Mark line mode with three of six lines timed and the fourth line ready to mark](docs/mark-lines.png)
+
+Press **Space** or click **Mark line** as you hear the first word of each highlighted line. Each mark closes the previous block. Oto saves your progress locally. If you miss a cue, **Undo** removes the last mark and rewinds to two seconds before it. After the final line, choose **Save timeline**. You can now fine-tune individual transitions in the editor.
 
 ## Development
 
