@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { fallback, songPhase, type Palette } from "./atmosphere";
-  import { paintMood } from "./moodArt";
+  import { paintMood } from "./effects/renderer";
   export let effect = "none";
   export let palette: Palette;
   export let track: string;

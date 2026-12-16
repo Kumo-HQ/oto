@@ -26,3 +26,32 @@ test("manual changes override new predictions and embedded moods", () => {
 });
 test("manually chosen snow works without an analyzer", () =>
   assert.equal(moodInfo({ added: ["christmas"] }).effect, "snow"));
+
+test("seasonal effects use snowflakes and hearts for manual and server tags", () => {
+  for (const tag of ["love", "romantic"]) {
+    assert.equal(moodInfo({ added: [tag] }).effect, "hearts");
+    assert.equal(moodInfo({}, ["oto-emotion:" + tag]).effect, "hearts");
+  }
+  assert.equal(moodInfo({ added: ["christmas"] }).effect, "snow");
+});
+
+test("scene selection follows tag order, corrections and server tags", () => {
+  const server = ["oto-emotion:travel"];
+  assert.equal(moodInfo({ added: ["retro"] }, server).effect, "retrowave");
+  assert.equal(
+    moodInfo({ removed: ["travel"], analysis }, server).effect,
+    "sparks",
+  );
+  assert.equal(moodInfo({}, server).effect, "peaks");
+  assert.equal(
+    moodInfo({ analysis: { ...analysis, scores: { dream: 0.97 } } }).effect,
+    "aurora",
+  );
+  assert.equal(moodInfo({ added: ["sakura"] }).effect, "petals");
+  assert.equal(moodInfo({ added: ["unmapped"] }).effect, "none");
+});
+
+import { effects, moodKinds } from "../src/effects/catalog.ts";
+test("every renderer effect has a tag and every tag maps to a supported effect", () => {
+  assert.deepEqual(new Set(Object.values(effects)), new Set(moodKinds));
+});

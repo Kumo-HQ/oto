@@ -366,6 +366,29 @@
     preset = "";
   import TagDialog from "./TagDialog.svelte";
   import { moodInfo, type Analysis, type Mood } from "./emotions";
+  import { Channel } from "@tauri-apps/api/core";
+  let installing = false,
+    setupStage = "",
+    setupError = "",
+    checkedAnalyzer = !isTauri();
+  async function installAnalyzer() {
+    if (installing) return;
+    installing = true;
+    setupStage = "Starting setup";
+    setupError = "";
+    try {
+      const progress = new Channel<string>();
+      progress.onmessage = (stage) => (setupStage = stage);
+      await invoke("install_analyzer", { progress });
+      available = await invoke<boolean>("emotion_available");
+      if (!available) throw Error("Installation incomplete. Please retry.");
+      scheduleMood();
+    } catch (e) {
+      setupError = String(e);
+    } finally {
+      installing = false;
+    }
+  }
   let moods: Record<string, Mood> = {},
     available = false,
     autoMood = localStorage.otoMood !== "off",
@@ -1450,6 +1473,7 @@
       }
       bus.postMessage({
         ...desktop,
+        effect,
         hasLyrics: timed.length > 0,
         editing,
         box: view === "mini" ? null : boxes[view as Overlay],
@@ -1496,6 +1520,7 @@
     if (isTauri())
       void invoke<boolean>("emotion_available")
         .then((ok) => {
+          checkedAnalyzer = true;
           available = ok;
           scheduleMood();
         })
@@ -2133,50 +2158,80 @@
               <h2 id="emotion-title">
                 <Icon name="waveform" size={19} />Emotions
               </h2>
-              <div class="effects">
-                <button
-                  class="effect"
-                  disabled={!available}
-                  aria-pressed={available && autoMood}
-                  onclick={() => {
-                    autoMood = !autoMood;
-                    scheduleMood();
-                  }}
-                >
-                  <Icon name="waveform" size={30} /><strong>
-                    Analyze on play
-                  </strong><span>{available && autoMood ? "On" : "Off"}</span>
-                </button>
-                <button
-                  class="effect"
-                  disabled={!available}
-                  aria-pressed={guard}
-                  onclick={() => {
-                    guard = !guard;
-                    scheduleMood();
-                  }}
-                >
-                  <Icon name="monitor" size={30} /><strong>
-                    GPU protection
-                  </strong><span>{guard ? "On" : "Off"}</span>
-                </button>
-                <button
-                  class="effect"
-                  aria-pressed={effectsOn}
-                  onclick={() => (effectsOn = !effectsOn)}
-                >
-                  <Icon name="atmosphere" size={30} /><strong>
-                    Emotion effects
-                  </strong><span>{effectsOn ? "On" : "Off"}</span>
-                </button>
-              </div>
-              <p class="hint">
-                {available
-                  ? "Music2Emo analyzes each new song locally. GPU protection defers automatic analysis at 70% NVIDIA usage."
-                  : "Local Music2Emo analyzer unavailable. You can still add tags manually."}
-                Effects use Dynamic atmosphere. Use Manage tags to sync emotions.
-                Personal tags stay local.
-              </p>
+              {#if !checkedAnalyzer}<p class="hint">Checking installation...</p>
+              {:else if !available}
+                <div class="analyzerSetup">
+                  <div>
+                    <strong>Music2Emo</strong>
+                    <p class="hint">
+                      Detect moods on this PC and bring songs to life with pixel
+                      effects. Includes Python and the MERT model. Allow 5 GB of
+                      free space.
+                    </p>
+                  </div>
+                  <button
+                    class="gold"
+                    disabled={installing || !isTauri()}
+                    onclick={installAnalyzer}
+                  >
+                    <Icon name="download" size={20} />{installing
+                      ? "Installing..."
+                      : setupError
+                        ? "Retry download"
+                        : "Download analyzer"}
+                  </button>
+                </div>
+                {#if installing}<p class="hint" role="status">
+                    {setupStage} · Keep Oto open
+                  </p>
+                  <progress aria-label="Installing Music2Emo"></progress>{/if}
+                {#if setupError}<p role="alert">{setupError}</p>{/if}
+                <p class="hint">
+                  Manual tagging is always available in Manage tags.
+                </p>
+              {:else}
+                <div class="effects">
+                  <button
+                    class="effect"
+                    disabled={!available}
+                    aria-pressed={available && autoMood}
+                    onclick={() => {
+                      autoMood = !autoMood;
+                      scheduleMood();
+                    }}
+                  >
+                    <Icon name="waveform" size={30} /><strong>
+                      Analyze on play
+                    </strong><span>{available && autoMood ? "On" : "Off"}</span>
+                  </button>
+                  <button
+                    class="effect"
+                    disabled={!available}
+                    aria-pressed={guard}
+                    onclick={() => {
+                      guard = !guard;
+                      scheduleMood();
+                    }}
+                  >
+                    <Icon name="monitor" size={30} /><strong>
+                      GPU protection
+                    </strong><span>{guard ? "On" : "Off"}</span>
+                  </button>
+                  <button
+                    class="effect"
+                    aria-pressed={effectsOn}
+                    onclick={() => (effectsOn = !effectsOn)}
+                  >
+                    <Icon name="atmosphere" size={30} /><strong>
+                      Emotion effects
+                    </strong><span>{effectsOn ? "On" : "Off"}</span>
+                  </button>
+                </div>
+                <p class="hint">
+                  Music2Emo is installed. GPU protection defers automatic
+                  analysis at 70% NVIDIA usage. Effects use Dynamic atmosphere.
+                  Use Manage tags to sync emotions. Personal tags stay local.
+                </p>{/if}
             </div>
             {#if isTauri()}
               {#snippet control(

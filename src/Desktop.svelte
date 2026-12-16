@@ -16,6 +16,8 @@
   let prefs = wavePrefs();
   import Icon from "./Icon.svelte";
   export let view: string;
+  import {overlayEffect} from "./effects/overlay";
+  let effect = "none";
   const mini = view === "mini",
     wave = view === "wave";
   type Box = {
@@ -109,6 +111,7 @@
         layout = d.miniLayout;
         showLyrics = layout.lyrics && (!d.miniAuto || d.hasLyrics);
       }
+      effect = d.effect || "none";
       title = d.title;
       artist = d.artist;
       line = d.line;
@@ -198,6 +201,11 @@
     aria-label="Mini player"
     onpointerdown={drag}
   >
+    {#if effect !== "none"}<canvas
+        class="particles"
+        aria-hidden="true"
+        use:overlayEffect={{effect,playing}}
+      ></canvas>{/if}
     <div class="track">
       {#if layout.art}<img
           src={cover || "/oto.png"}
@@ -258,6 +266,11 @@
     onpointerup={(e) => move(e, true)}
     onlostpointercapture={() => (start = undefined)}
   >
+    {#if effect !== "none"}<canvas
+        class="particles"
+        aria-hidden="true"
+        use:overlayEffect={{effect,playing}}
+      ></canvas>{/if}
     {#if !wave && (line || rows[3]?.text || editing)}
       <div class="caption" style:opacity>{@render captions()}</div>
     {:else if wave && (playing || editing)}
@@ -273,6 +286,17 @@
 {/if}
 
 <style>
+  .particles {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    opacity: 0.48;
+    image-rendering: pixelated;
+    border-radius: inherit;
+  }
+
   :global(body) {
     margin: 0;
     overflow: hidden;

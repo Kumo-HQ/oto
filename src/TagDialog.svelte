@@ -14,7 +14,8 @@
 
   export let canSync = false;
   import type { Track } from "./music";
-  import { effects, moodInfo, type Mood } from "./emotions";
+  import { effects } from "./effects/catalog";
+  import { moodInfo, type Mood } from "./emotions";
   export let song: Track,
     mood: Mood,
     personal: string[],

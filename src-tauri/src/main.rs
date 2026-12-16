@@ -411,6 +411,7 @@ fn main() {
             lyric_files::search_lyrics,
             lyric_files::export_lrc,
             emotions::emotion_available,
+            emotions::install_analyzer,
             emotions::analyze_emotion,
             bridge::bridge_config,
             bridge::bridge_path,

@@ -8,11 +8,16 @@ use std::{
 use tauri::Manager;
 
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app
+    let base = app
         .path()
         .app_local_data_dir()
-        .map_err(|_| "No local data directory")?
-        .join("Analyzer");
+        .map_err(|_| "No local data directory")?;
+    let setup = base.join("AnalyzerSetup");
+    let dir = if setup.join("ready").is_file() {
+        setup
+    } else {
+        base.join("Analyzer")
+    };
     if !dir.join("env/Scripts/python.exe").is_file()
         || !dir.join("Music2Emotion/mert95/pytorch_model.bin").is_file()
     {
@@ -114,4 +119,88 @@ pub async fn analyze_emotion(
     })
     .await
     .map_err(|_| "Analyzer unavailable.")?
+}
+
+#[tauri::command]
+pub async fn install_analyzer(
+    app: tauri::AppHandle,
+    progress: tauri::ipc::Channel<String>,
+) -> Result<(), String> {
+    static INSTALL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    if !cfg!(all(windows, target_arch = "x86_64")) {
+        return Err("Requires 64-bit Windows.".into());
+    }
+    let guard = INSTALL
+        .try_acquire()
+        .map_err(|_| "Installation already running")?;
+    if root(&app).is_ok() {
+        return Ok(());
+    }
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "No data folder")?
+        .join("AnalyzerSetup");
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        setup_analyzer(dir, progress)
+    })
+    .await
+    .map_err(|_| "Setup stopped")?
+}
+
+fn setup_analyzer(dir: PathBuf, progress: tauri::ipc::Channel<String>) -> Result<(), String> {
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+    };
+    let disk = |_: std::io::Error| {
+        "Cannot write analyzer files. Check free space and permissions.".to_string()
+    };
+    fs::create_dir_all(&dir).map_err(disk)?;
+    for (name, source) in [
+        ("analyzer-files.json", include_str!("analyzer-files.json")),
+        (
+            "requirements.txt",
+            include_str!("analyzer-requirements.txt"),
+        ),
+        ("fetch_models.py", include_str!("fetch_models.py")),
+    ] {
+        fs::write(dir.join(name), source).map_err(disk)?;
+    }
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder unavailable")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut child = quiet(
+        Command::new(shell)
+            .current_dir(&dir)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                include_str!("analyzer.ps1"),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(dir.join("setup.log")).map_err(disk)?),
+    )
+    .spawn()
+    .map_err(|_| "Cannot start Windows PowerShell")?;
+    let mut stage = String::from("Starting setup");
+    for line in BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+    {
+        if line.starts_with("Downloading ")
+            || line.starts_with("Installing ")
+            || line.starts_with("Checking ")
+        {
+            stage = line;
+            let _ = progress.send(stage.clone());
+        }
+    }
+    if !child.wait().map_err(|_| "Setup stopped")?.success() {
+        return Err(format!("{stage} failed. Check your connection and free space, then retry. See AnalyzerSetup/setup.log."));
+    }
+    fs::write(dir.join("ready"), "1").map_err(disk)?;
+    Ok(())
 }

@@ -1,3 +1,4 @@
+import { effects } from "./effects/catalog.ts";
 export type Analysis = {
   model: string;
   energy: number;
@@ -8,20 +9,6 @@ export type Mood = {
   analysis?: Analysis;
   added?: string[];
   removed?: string[];
-};
-export const effects: Record<string, string> = {
-  christmas: "snow",
-  winter: "snow",
-  horror: "bats",
-  scary: "bats",
-  sad: "rain",
-  melancholic: "rain",
-  romantic: "petals",
-  energetic: "sparks",
-  dreamy: "stars",
-  happy: "stars",
-  upbeat: "sparks",
-  relaxing: "stars",
 };
 export function suggestions(m?: Analysis) {
   return Object.entries(m?.scores ?? {})
