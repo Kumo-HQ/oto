@@ -62,6 +62,8 @@ The authenticated controller status includes `emotion` (tags, personal, primary,
 
 ## Desktop
 
+![Oto mini player on the left with separate karaoke lyrics and waveform overlays on the right](docs/desktop.png)
+
 Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray to toggle three independent features. They start off and Oto remembers your choices on this PC.
 
 - **Mini player** stays on top and accepts clicks. Drag the song title to move it. Use its buttons to change volume, skip tracks, pause, return to Oto or close the mini player. The small window icon beside Search also toggles it.
