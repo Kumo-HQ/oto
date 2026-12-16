@@ -19,7 +19,7 @@ Launch `src-tauri/target/release/oto.exe`. Close the window to keep listening fr
 
 Open **Settings**, enter the server base URL without `/rest`, and choose a username and password or an API key. API keys require a server that supports `tokenInfo`. Use HTTPS for remote connections. Oto indexes songs through paginated `search3` requests and requests MP3 streams on demand. Seeking depends on server support.
 
-**Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server URL, username, personal tags, presets, and lyric edits remain in local WebView storage after sign-out. The queue and library index live in memory.
+**Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server URL, username, personal tags, presets, and lyric edits remain in local WebView storage after sign-out. Oto stores queue IDs, playback position, shuffle order, repeat and volume locally per server and user, including after sign-out. After syncing, it restores the track paused. The library index stays in memory.
 
 ## Listening
 

@@ -110,10 +110,75 @@
   $: current = lyrics.findLastIndex((l) => l.time >= 0 && l.time <= time);
 
   $: visibleTab = tab === "Lyrics" && !lyrics.length ? "Queue" : tab;
+  let savedQueue: Track[] | undefined,
+    lastSecond = -1;
+  function checkpoint(force = true) {
+    const second = Math.floor(time);
+    if (!force && second === lastSecond) return;
+    lastSecond = second;
+    try {
+      if (savedQueue !== queue) {
+        localStorage.setItem(
+          scope + "order",
+          JSON.stringify({
+            order: queue.map((t) => t.id),
+            original: shuffled ? original.map((t) => t.id) : null,
+          }),
+        );
+        savedQueue = queue;
+      }
+      localStorage.setItem(
+        scope + "resume",
+        JSON.stringify({ id: song.id, time, repeat, volume: audio.volume }),
+      );
+    } catch {
+      /* Playback can continue if storage is full. */
+    }
+  }
+  function recover() {
+    let index = 0,
+      seconds = 0;
+    try {
+      const state = JSON.parse(
+        localStorage.getItem(scope + "resume") || "null",
+      );
+      if (state && library.some((t) => t.id === state.id)) {
+        const saved = JSON.parse(
+          localStorage.getItem(scope + "order") || "null",
+        );
+        const tracks = new Map(library.map((t) => [t.id, t]));
+        const resolve = (ids: unknown) =>
+          Array.isArray(ids)
+            ? ids.map((id) => tracks.get(id)).filter((t): t is Track => !!t)
+            : [];
+        const list = resolve(saved?.order);
+        if (list.some((t) => t.id === state.id)) {
+          const base = resolve(saved.original);
+          shuffled =
+            base.length === list.length && base.some((t) => t.id === state.id);
+          original = shuffled ? base : list;
+          queue = list;
+        }
+        index = queue.findIndex((t) => t.id === state.id);
+        if (Number.isFinite(state.time) && state.time > 0) seconds = state.time;
+        repeat = state.repeat === true;
+        if (
+          Number.isFinite(state.volume) &&
+          state.volume >= 0 &&
+          state.volume <= 1
+        )
+          audio.volume = volume = state.volume;
+      }
+    } catch {
+      /* Ignore an unreadable checkpoint. */
+    }
+    load(index, false, seconds);
+  }
   function seek(seconds: number) {
     const target = Math.max(0, Math.min(seconds, duration || seconds));
     audio.currentTime = target;
     time = target;
+    checkpoint();
   }
   $: duration =
     song && audio && time >= 0 && Number.isFinite(audio.duration)
@@ -217,6 +282,7 @@
       ? [song, ...shuffle(original.filter((t) => t.id !== song.id))]
       : original;
     pos = queue.indexOf(song);
+    checkpoint();
     queuePage = Math.floor(pos / queueSize) + 1;
   }
   function step(n: number, auto = false) {
@@ -230,14 +296,24 @@
       queue = shuffle(original);
     load((pos + n + queue.length) % queue.length, true);
   }
-  function load(i: number, start: boolean) {
+  function load(i: number, start: boolean, seconds = 0) {
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
     song = queue[i];
-    time = 0;
+    time = seconds;
     error = "";
     offset = 0;
     audio.src = media ? media + "/audio/" + encodeURIComponent(song.id) : loop;
+    audio.onloadedmetadata = seconds
+      ? () => {
+          audio.onloadedmetadata = null;
+          if (Number.isFinite(audio.duration) && seconds >= audio.duration)
+            seek(0);
+          else seek(time);
+        }
+      : null;
+    audio.preload = seconds ? "metadata" : "none";
+    checkpoint();
     const version = ++revision;
     const saved = localStorage.getItem(scope + "lyrics:" + song.id);
     source = draft = saved ?? (media ? "" : sample);
@@ -312,7 +388,7 @@
       shuffled = false;
       tags = JSON.parse(localStorage[scope + "tags"] || "{}");
       presets = JSON.parse(localStorage[scope + "presets"] || "{}");
-      load(0, false);
+      recover();
       go("Library");
       error = data.warning || "";
     } catch (e) {
@@ -345,8 +421,8 @@
     apiKey = localStorage.method === "key";
     if (isTauri()) void connect(true);
     loop = demoAudio();
-    audio.src = loop;
     audio.volume = volume;
+    recover();
     tags = JSON.parse(localStorage[scope + "tags"] || "{}");
     presets = JSON.parse(localStorage[scope + "presets"] || "{}");
     window.addEventListener("oto-toggle", toggle);
@@ -365,13 +441,22 @@
   preload="none"
   bind:this={audio}
   crossorigin="anonymous"
-  ontimeupdate={() => (time = audio.currentTime)}
+  ontimeupdate={() => {
+    if (!audio.onloadedmetadata && audio.readyState >= 1 && !audio.seeking) {
+      time = audio.currentTime;
+      checkpoint(false);
+    }
+  }}
+  onvolumechange={() => checkpoint()}
   onplaying={() => {
     playing = true;
     cancelAnimationFrame(frame);
     draw();
   }}
-  onpause={() => (playing = false)}
+  onpause={() => {
+    playing = false;
+    checkpoint();
+  }}
   onended={() => step(1, true)}
   onerror={() =>
     (error = "Audio unavailable. Check the stream or choose another song.")}
@@ -824,7 +909,7 @@
         max={duration}
         step=".1"
         value={time}
-        oninput={(e) => (audio.currentTime = +e.currentTarget.value)}
+        oninput={(e) => seek(+e.currentTarget.value)}
       />
     </div>
     {clock(duration)}
@@ -853,7 +938,10 @@
     <button
       title="Repeat queue"
       class:lit={repeat}
-      onclick={() => (repeat = !repeat)}
+      onclick={() => {
+        repeat = !repeat;
+        checkpoint();
+      }}
     >
       <Icon name="repeat" />
     </button>
