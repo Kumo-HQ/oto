@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod audio_name;
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -346,7 +347,12 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connect, disconnect, lyrics])
+        .invoke_handler(tauri::generate_handler![
+            connect,
+            disconnect,
+            lyrics,
+            audio_name::name_audio
+        ])
         .run(tauri::generate_context!())
         .expect("Cannot start Oto");
 }

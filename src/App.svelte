@@ -265,6 +265,14 @@
         error = "Playback failed. Check your connection or try another track.";
     }
   }
+  let labelTimer: number;
+  function nameOutput() {
+    if (!isTauri()) return;
+    clearTimeout(labelTimer);
+    labelTimer = window.setTimeout(() => {
+      void invoke("name_audio").catch(() => {});
+    }, 600);
+  }
   function toggle() {
     if (audio.paused) play();
     else audio.pause();
@@ -425,10 +433,13 @@
     recover();
     tags = JSON.parse(localStorage[scope + "tags"] || "{}");
     presets = JSON.parse(localStorage[scope + "presets"] || "{}");
+    navigator.mediaDevices?.addEventListener("devicechange", nameOutput);
     window.addEventListener("oto-toggle", toggle);
     return () => {
       cancelAnimationFrame(frame);
       URL.revokeObjectURL(loop);
+      clearTimeout(labelTimer);
+      navigator.mediaDevices?.removeEventListener("devicechange", nameOutput);
       window.removeEventListener("oto-toggle", toggle);
     };
   });
@@ -450,6 +461,7 @@
   onvolumechange={() => checkpoint()}
   onplaying={() => {
     playing = true;
+    nameOutput();
     cancelAnimationFrame(frame);
     draw();
   }}
