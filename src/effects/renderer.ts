@@ -1,5 +1,6 @@
 import { noise, type Context } from "./geometry";
 import { moodKinds } from "./catalog";
+import { sakuraGarden } from "./sakura";
 import { particles } from "./particles";
 import { lights, landscape } from "./scenes";
 export { moodKinds };
@@ -16,7 +17,8 @@ export function paintMood(
   g.save();
   g.globalCompositeOperation = "source-over";
   g.imageSmoothingEnabled = false;
-  if (kind === "aurora" || kind === "stage")
+  if (kind === "sakura") sakuraGarden(g,time);
+  else if (kind === "aurora" || kind === "stage")
     lights(g, kind === "stage", time, energy);
   else if (kind === "peaks" || kind === "tide" || kind === "retrowave")
     landscape(g, kind, time);

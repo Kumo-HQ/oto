@@ -47,11 +47,35 @@ test("scene selection follows tag order, corrections and server tags", () => {
     moodInfo({ analysis: { ...analysis, scores: { dream: 0.97 } } }).effect,
     "aurora",
   );
-  assert.equal(moodInfo({ added: ["sakura"] }).effect, "petals");
+  assert.equal(moodInfo({ added: ["spring"] }).effect, "petals");
   assert.equal(moodInfo({ added: ["unmapped"] }).effect, "none");
 });
 
 import { effects, moodKinds } from "../src/effects/catalog.ts";
 test("every renderer effect has a tag and every tag maps to a supported effect", () => {
   assert.deepEqual(new Set(Object.values(effects)), new Set(moodKinds));
+});
+
+test("Sakura Garden follows style tags independently of language", () => {
+  for (const tag of [
+    "sakura",
+    "hanami",
+    "wafuu",
+    "japanese-traditional",
+    "zen",
+  ]) {
+    assert.equal(
+      moodInfo({ added: [tag] }, ["oto-emotion:stars"]).effect,
+      "sakura",
+    );
+    assert.equal(moodInfo({}, ["oto-emotion:" + tag]).effect, "sakura");
+  }
+  assert.equal(moodInfo({ added: ["japanese"] }).effect, "none");
+  assert.equal(
+    moodInfo({ removed: ["sakura"] }, [
+      "oto-emotion:sakura",
+      "oto-emotion:ballad",
+    ]).effect,
+    "petals",
+  );
 });
