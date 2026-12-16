@@ -273,6 +273,67 @@
       void invoke("name_audio").catch(() => {});
     }, 600);
   }
+  // Drain commands after initial sync so a cold launch targets the recovered queue.
+  let draining = false,
+    pending = false,
+    audibleVolume = 0.55;
+  async function controls() {
+    if (!isTauri() || busy) return;
+    pending = true;
+    if (draining) return;
+    draining = true;
+    try {
+      while (pending) {
+        pending = false;
+        for (const action of await invoke<string[]>("take_controls")) {
+          if (retry && !media) continue;
+          if (action.startsWith("seek:")) {
+            const [, version, ms] = action.split(":");
+            if (Number(version) === revision && Number.isFinite(Number(ms)))
+              seek(Number(ms) / 1000);
+            continue;
+          }
+          if (action.startsWith("volume:")) {
+            audio.volume = volume = Number(action.slice(7)) / 100;
+            continue;
+          }
+          switch (action) {
+            case "play":
+              if (audio.paused) await play();
+              break;
+            case "pause":
+              audio.pause();
+              break;
+            case "toggle":
+              if (audio.paused) await play();
+              else audio.pause();
+              break;
+            case "next":
+            case "previous":
+              if (!editing) step(action === "next" ? 1 : -1);
+              break;
+            case "mute":
+              if (volume > 0) audibleVolume = volume;
+              audio.volume = volume = volume > 0 ? 0 : audibleVolume;
+              break;
+            case "volume-up":
+            case "volume-down":
+              audio.volume = volume = Math.max(
+                0,
+                Math.min(
+                  1,
+                  Math.round(volume * 100 + (action === "volume-up" ? 5 : -5)) /
+                    100,
+                ),
+              );
+              break;
+          }
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  }
   function toggle() {
     if (audio.paused) play();
     else audio.pause();
@@ -408,6 +469,7 @@
     } finally {
       busy = false;
       password = "";
+      void controls();
     }
   }
   function save() {
@@ -425,7 +487,76 @@
     tab = "Lyrics";
     go("Now Playing");
   }
+  let artId = "",
+    image = "",
+    artVersion = 0;
+  async function remoteCover(urls: string[]) {
+    const version = ++artVersion;
+    image = artId = "";
+    for (const url of urls) {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = url;
+      try {
+        await img.decode();
+        if (version !== artVersion) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 96;
+        canvas.getContext("2d")!.drawImage(img, 0, 0, 96, 96);
+        image = canvas.toDataURL();
+        artId = crypto.randomUUID();
+        return;
+      } catch {
+        /* Try the album fallback. */
+      }
+    }
+  }
+  $: if (isTauri()) void remoteCover(cover);
+  let lastPlayer = "",
+    publishedArt = "";
+  const bins = new Uint8Array(180);
+  function spectrum() {
+    if (!playing || !analyser) return [];
+    analyser.getByteFrequencyData(bins);
+    return Array.from(
+      { length: 100 },
+      (_, i) => bins[Math.floor((i / 100) ** 2 * bins.length)],
+    );
+  }
+  function publish() {
+    if (!isTauri() || busy) return;
+    const player = {
+      title: song.title,
+      artist: song.artist,
+      album: song.album || "",
+      playing,
+      volume: Math.round(volume * 100),
+      time: Math.floor(time),
+      revision,
+      cues: lyrics
+        .slice(Math.max(0, current - 6), Math.max(0, current) + 7)
+        .filter((line) => line.time >= 0)
+        .map((line) => [line.time, line.text.slice(0, 160)]),
+      spectrum: spectrum(),
+      duration: Math.floor(duration || 0),
+      artId,
+      lines: [-1, 0, 1].map(
+        (i) => lyrics[Math.max(0, current) + i]?.text.slice(0, 400) || "",
+      ),
+    };
+    const key = JSON.stringify(player);
+    if (lastPlayer === key) return;
+    lastPlayer = key;
+    const changed = publishedArt !== artId;
+    publishedArt = artId;
+    void invoke("publish_player", {
+      player: changed ? { ...player, image } : player,
+    }).catch(() => {
+      lastPlayer = publishedArt = "";
+    });
+  }
   onMount(() => {
+    const reporter = window.setInterval(publish, 125);
     apiKey = localStorage.method === "key";
     if (isTauri()) void connect(true);
     loop = demoAudio();
@@ -434,12 +565,15 @@
     tags = JSON.parse(localStorage[scope + "tags"] || "{}");
     presets = JSON.parse(localStorage[scope + "presets"] || "{}");
     navigator.mediaDevices?.addEventListener("devicechange", nameOutput);
+    window.addEventListener("oto-control", controls);
     window.addEventListener("oto-toggle", toggle);
     return () => {
       cancelAnimationFrame(frame);
       URL.revokeObjectURL(loop);
+      clearInterval(reporter);
       clearTimeout(labelTimer);
       navigator.mediaDevices?.removeEventListener("devicechange", nameOutput);
+      window.removeEventListener("oto-control", controls);
       window.removeEventListener("oto-toggle", toggle);
     };
   });

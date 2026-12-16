@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_name;
+mod controller;
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -286,9 +287,45 @@ fn show(app: &tauri::AppHandle) {
         let _ = w.set_focus();
     }
 }
+#[derive(Default)]
+struct Transport(Mutex<Vec<String>>);
+
+fn command(args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter().skip(1);
+    if args.next()?.as_str() != "--control" {
+        return None;
+    }
+    let action = args.next()?;
+    if args.next().is_some() {
+        return None;
+    }
+    match action.as_str() {
+        "toggle" | "play" | "pause" | "previous" | "next" | "mute" | "volume-up"
+        | "volume-down" => Some(action),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+fn take_controls(state: tauri::State<Transport>) -> Vec<String> {
+    std::mem::take(&mut *state.0.lock().unwrap())
+}
+
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .manage(Transport(Mutex::new(
+            command(std::env::args()).into_iter().collect(),
+        )))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(action) = command(args) {
+                app.state::<Transport>().0.lock().unwrap().push(action);
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.eval("window.dispatchEvent(new Event('oto-control'))");
+                }
+            } else {
+                show(app);
+            }
+        }))
         .setup(|app| {
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             listener.set_nonblocking(true)?;
@@ -297,10 +334,13 @@ fn main() {
                 ..Default::default()
             };
             app.manage(state.clone());
+            app.manage(controller::Snapshot::default());
+            let controller = controller::routes(app.handle().clone(), state.port);
             tauri::async_runtime::spawn(async move {
                 let routes = Router::new()
                     .route("/{key}/{kind}/{id}", get(media))
-                    .with_state(state);
+                    .with_state(state)
+                    .merge(controller);
                 let _ =
                     axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), routes).await;
             });
@@ -351,6 +391,8 @@ fn main() {
             connect,
             disconnect,
             lyrics,
+            controller::publish_player,
+            take_controls,
             audio_name::name_audio
         ])
         .run(tauri::generate_context!())
