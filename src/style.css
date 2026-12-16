@@ -1001,3 +1001,13 @@ select option { background: #291c29; color: #fff0de }
 .miniParts{margin:12px 0}
 .miniParts button{flex:1}
 .miniConfig input{accent-color:var(--gold);width:auto;margin:0}
+
+.lyricSearch {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;align-items:end;gap:9px;margin:12px 0 6px}
+.lyricSearch label {margin:0;font-size:13px;color:#ebc9cf;min-width:0}
+.lyricSearch input:not([type]) {width:100%;min-width:0;margin:6px 0 0;padding:9px 10px;font-size:15px;height:40px}
+.lyricSearch button {display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;font-size:14px}
+.lyricColumn .lyricSearch button svg {color:inherit}
+.searchTip {display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.matches .searchTip small {white-space:normal;margin:0}
+.searchTip button {padding:5px 9px;font-size:13px;color:var(--gold)}
+@media(max-width:1000px){.lyricSearch{grid-template-columns:minmax(0,1fr) auto}.lyricSearch label:first-child{grid-column:1/-1}}

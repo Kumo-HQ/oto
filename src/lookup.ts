@@ -119,6 +119,7 @@ export async function lookup(
   title = song.title,
   artist = song.artist,
   active: () => boolean = () => true,
+  filterArtist = false,
 ) {
   const { invoke } = await import("@tauri-apps/api/core");
   const titles = await variants(title);
@@ -129,12 +130,13 @@ export async function lookup(
     try {
       const found = await invoke<Result[]>("search_lyrics", {
         title: name,
-        artist: "",
+        artist: filterArtist ? artist.trim() : "",
       });
       rows.push(...found);
       success = true;
       if (
         active() &&
+        !filterArtist &&
         found.length >= 20 &&
         artist.trim() &&
         !rank(found, song, [name], artist).some((r) => r.strong)

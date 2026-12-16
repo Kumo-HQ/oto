@@ -8,7 +8,7 @@ pub async fn search_lyrics(title: String, artist: String) -> Result<Vec<Value>, 
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .user_agent("Oto/0.1 (https://github.com/Walter0697/oto)")
+        .user_agent("Oto/0.1 (https://github.com/kumo-hq/oto)")
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "Network unavailable")?;

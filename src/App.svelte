@@ -42,6 +42,29 @@
     reviewing = false,
     finding = false,
     searchJob: ReturnType<typeof lookup> | undefined;
+  let searchTitle = "",
+    searchArtist = "",
+    manualJob: ReturnType<typeof lookup> | undefined;
+  function reviewLyrics() {
+    searchTitle = song.title;
+    searchArtist = song.artist;
+    reviewing = true;
+    manualJob = currentSearch();
+  }
+  function searchVersions() {
+    const title = searchTitle.trim(),
+      artist = searchArtist.trim(),
+      version = revision;
+    if (!title) return;
+    const job = lookup(
+      { ...song, title, artist },
+      title,
+      artist,
+      () => revision === version && reviewing && manualJob === job,
+      true,
+    );
+    manualJob = job;
+  }
   function currentSearch() {
     const version = revision;
     const job = (searchJob ??= lookup(
@@ -81,6 +104,7 @@
     const version = revision;
     if (
       !automatic ||
+      reviewing ||
       !media ||
       !playing ||
       audio.paused ||
@@ -93,7 +117,14 @@
     finding = true;
     try {
       const best = firstTitleMatch(await currentSearch());
-      if (!automatic || version !== revision || source.trim() || !best) return;
+      if (
+        !automatic ||
+        reviewing ||
+        version !== revision ||
+        source.trim() ||
+        !best
+      )
+        return;
       useLyrics(best.syncedLyrics?.trim() || best.plainLyrics || "");
     } catch {
       if (version === revision) searchJob = undefined;
@@ -1317,7 +1348,7 @@
                 {#if media && lyrics.length && !reviewing}
                   <button
                     title="Choose another recording on LRCLIB"
-                    onclick={() => (reviewing = true)}
+                    onclick={reviewLyrics}
                   >
                     Change version
                   </button>
@@ -1344,32 +1375,72 @@
                         Back
                       </button>
                     </div>
-                    {#await currentSearch()}<p>Searching LRCLIB…</p>
-                    {:then results}
-                      {#each results as r}
-                        <details>
-                          <summary>
-                            {r.artistName} · {r.trackName}<small>
-                              {r.albumName || "Single"} · {clock(r.duration)} · {r.synced
-                                ? "Synced"
-                                : "Plain"}
-                            </small>
-                          </summary>
-                          <pre>{r.syncedLyrics?.trim() || r.plainLyrics}</pre>
-                          <button
-                            class="gold"
-                            onclick={() =>
-                              useLyrics(
-                                r.syncedLyrics?.trim() || r.plainLyrics || "",
-                              )}
-                          >
-                            Use these lyrics
-                          </button>
-                        </details>
-                      {:else}<p>No matches on LRCLIB.</p>{/each}
-                    {:catch}<p>
-                        Could not reach LRCLIB. Try again later.
-                      </p>{/await}
+                    <form
+                      class="lyricSearch"
+                      onsubmit={(e) => {
+                        e.preventDefault();
+                        searchVersions();
+                      }}
+                      oninput={() => (manualJob = undefined)}
+                    >
+                      <label>
+                        Song title<input
+                          required
+                          maxlength="256"
+                          bind:value={searchTitle}
+                          placeholder="Try another title"
+                        />
+                      </label>
+                      <label>
+                        Artist<input
+                          maxlength="256"
+                          bind:value={searchArtist}
+                          placeholder="Any artist"
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        class="gold"
+                        disabled={!searchTitle.trim()}
+                      >
+                        <Icon name="search" size={15} /> Search
+                      </button>
+                    </form>
+                    <div class="searchTip">
+                      <small>
+                        Only the search changes. Your song details stay the
+                        same.
+                      </small>
+                      <button onclick={reviewLyrics}>Reset</button>
+                    </div>
+                    {#if manualJob}
+                      {#await manualJob}<p>Searching LRCLIB…</p>
+                      {:then results}
+                        {#each results as r}
+                          <details>
+                            <summary>
+                              {r.artistName} · {r.trackName}<small>
+                                {r.albumName || "Single"} · {clock(r.duration)} ·
+                                {r.synced ? "Synced" : "Plain"}
+                              </small>
+                            </summary>
+                            <pre>{r.syncedLyrics?.trim() || r.plainLyrics}</pre>
+                            <button
+                              class="gold"
+                              onclick={() =>
+                                useLyrics(
+                                  r.syncedLyrics?.trim() || r.plainLyrics || "",
+                                )}
+                            >
+                              Use these lyrics
+                            </button>
+                          </details>
+                        {:else}<p>
+                            No matches. Try a shorter title or clear the artist.
+                          </p>{/each}
+                      {:catch}<p>
+                          Could not reach LRCLIB. Try again later.
+                        </p>{/await}{/if}
                   </div>
                 {/key}
               {:else}
@@ -1384,7 +1455,7 @@
                     <button
                       class="gold"
                       title="Search LRCLIB for this song"
-                      onclick={() => (reviewing = true)}
+                      onclick={reviewLyrics}
                     >
                       <Icon name="search" size={16} />Search lyrics by title
                     </button>
