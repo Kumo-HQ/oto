@@ -38,6 +38,7 @@ export class Profile {
           "presets",
           "playback",
           "overrides",
+          "autoLyrics",
         ].includes(name) ||
         name.startsWith("lyrics:")
       )

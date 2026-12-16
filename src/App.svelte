@@ -27,6 +27,45 @@
   import { albumCovers, artwork } from "./artwork";
   import Icon from "./Icon.svelte";
   import { Profile } from "./profile";
+  import Studio from "./Studio.svelte";
+  import { lookup, shift } from "./lookup";
+  let automatic = false,
+    originalText = "",
+    pendingLyrics = false,
+    attempted = -1;
+  async function autoFind() {
+    const version = revision;
+    if (
+      !automatic ||
+      !media ||
+      !playing ||
+      pendingLyrics ||
+      editing ||
+      source.trim() ||
+      attempted === version
+    )
+      return;
+    attempted = version;
+    try {
+      const [best, other] = await lookup(song);
+      if (
+        !automatic ||
+        version !== revision ||
+        editing ||
+        source.trim() ||
+        !best?.strong ||
+        other?.strong
+      )
+        return;
+      originalText = source = draft = best.syncedLyrics!;
+      profile?.save({
+        ["lyrics:" + song.id]: source,
+        ["lyrics:original:" + song.id]: source,
+      });
+    } catch {
+      /* Online lyrics are optional. */
+    }
+  }
   import Playback from "./Playback.svelte";
   import {
     albumKey,
@@ -146,6 +185,7 @@
   }
   function useProfile(next: Profile) {
     profile = next;
+    automatic = next.read("autoLyrics") === true;
     prefs = preferences(next.read("playback") || {});
     tags = next.read("tags") || {};
     presets = next.read("presets") || {};
@@ -475,7 +515,9 @@
     const version = ++revision;
     const saved = profile?.docs["lyrics:" + song.id] ?? null;
     source = draft = saved ?? (media ? "" : sample);
-    if (media && saved === null)
+    originalText = profile?.docs["lyrics:original:" + song.id] ?? source;
+    pendingLyrics = !!media && !saved;
+    if (pendingLyrics)
       invoke<any[]>("lyrics", { id: song.id })
         .then((result) => {
           if (version !== revision || !result?.length) return;
@@ -490,9 +532,16 @@
                   : "") + l.value,
             )
             .join("\n");
+          originalText = source;
           if (!editing) draft = source;
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (version === revision) {
+            pendingLyrics = false;
+            void autoFind();
+          }
+        });
     if (start) play();
   }
 
@@ -568,17 +617,15 @@
       void controls();
     }
   }
-  function save() {
+  function save(initial: string) {
     editing = false;
     revision++;
-    source = draft = offset
-      ? draft.replace(
-          /\[(\d+):(\d+(?:\.\d+)?)\]/g,
-          (_, m, s) =>
-            "[" + stamp(Math.max(0, +m * 60 + +s + offset / 1000)) + "]",
-        )
-      : draft;
-    profile?.save({ ["lyrics:" + song.id]: source });
+    originalText ||= source || initial || draft;
+    source = draft = shift(draft, offset);
+    profile?.save({
+      ["lyrics:" + song.id]: source,
+      ["lyrics:original:" + song.id]: originalText,
+    });
     offset = 0;
     tab = "Lyrics";
     go("Now Playing");
@@ -586,9 +633,26 @@
   let artId = "",
     image = "",
     artVersion = 0;
+  let remoteImage: HTMLImageElement | undefined;
+  function renderCover(img: HTMLImageElement | undefined, pixelated: boolean) {
+    image = artId = "";
+    if (!img) return;
+    const canvas = document.createElement("canvas");
+    const size = Math.min(img.naturalWidth, pixelated ? 96 : 512);
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.imageSmoothingQuality = pixelated ? "low" : "high";
+    context.drawImage(img, 0, 0, size, size);
+    image = pixelated
+      ? canvas.toDataURL()
+      : canvas.toDataURL("image/jpeg", 0.92);
+    artId = crypto.randomUUID();
+  }
+  $: renderCover(remoteImage, pixel);
   async function remoteCover(urls: string[]) {
     const version = ++artVersion;
-    image = artId = "";
+    remoteImage = undefined;
     for (const url of urls) {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -596,11 +660,7 @@
       try {
         await img.decode();
         if (version !== artVersion) return;
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 96;
-        canvas.getContext("2d")!.drawImage(img, 0, 0, 96, 96);
-        image = canvas.toDataURL();
-        artId = crypto.randomUUID();
+        remoteImage = img;
         return;
       } catch {
         /* Try the album fallback. */
@@ -636,6 +696,7 @@
       spectrum: spectrum(),
       duration: Math.floor(duration || 0),
       artId,
+      pixelated: pixel,
       lines: [-1, 0, 1].map(
         (i) => lyrics[Math.max(0, current) + i]?.text.slice(0, 400) || "",
       ),
@@ -701,6 +762,7 @@
   onvolumechange={() => checkpoint()}
   onplaying={() => {
     playing = true;
+    void autoFind();
     profile?.start(
       song.id,
       audio.currentTime,
@@ -1060,42 +1122,42 @@
               </div>
             </div>
             <Playback {prefs} {configure} />
+            <div>
+              <h2>Lyrics</h2>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={automatic}
+                  onchange={(e) => {
+                    automatic = e.currentTarget.checked;
+                    profile?.save({ autoLyrics: JSON.stringify(automatic) });
+                    if (automatic) void autoFind();
+                  }}
+                /> Find missing synced lyrics automatically
+              </label>
+              <p class="hint">
+                When playing a track without local or Navidrome lyrics, send its
+                title and, if needed, artist to LRCLIB. Only a single close
+                match is saved on this PC.
+              </p>
+            </div>
             <p class="hint tray-hint">
               Closing the window keeps Oto in the system tray. Right-click the
               cassette to quit.
             </p>
           </div>
         {:else if page === "Lyrics Studio"}
-          <h2>{song.title}</h2>
-          <p>Enter plain text or timed lines like [00:12.50] First line</p>
-          <textarea
-            aria-label="Lyrics"
-            bind:value={draft}
-            oninput={() => (editing = true)}></textarea>
-          <div class="row">
-            <label>
-              Import LRC or TXT<input
-                type="file"
-                accept=".txt,.lrc"
-                onchange={async (e) => {
-                  const file = e.currentTarget.files?.[0];
-                  if (file) {
-                    editing = true;
-                    draft = await file.text();
-                  }
-                }}
-              />
-            </label>
-            <label>
-              Offset (ms)<input
-                type="number"
-                step="100"
-                bind:value={offset}
-                oninput={() => (editing = true)}
-              />
-            </label>
-            <button class="gold" onclick={save}>Save locally</button>
-          </div>
+          {#key revision}<Studio
+              {song}
+              bind:draft
+              bind:editing
+              bind:offset
+              {source}
+              original={originalText}
+              {save}
+              {seek}
+              position={() => audio.currentTime}
+            />{/key}
         {:else if page === "Presets"}
           <div class="form">
             <h2>Save a library search</h2>

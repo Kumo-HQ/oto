@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_name;
 mod controller;
+mod lyric_files;
 mod storage;
 use axum::{
     body::Body,
@@ -395,6 +396,8 @@ fn main() {
             connect,
             disconnect,
             lyrics,
+            lyric_files::search_lyrics,
+            lyric_files::export_lrc,
             controller::publish_player,
             storage::local_profile,
             storage::save_local,

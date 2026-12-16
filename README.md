@@ -50,6 +50,16 @@ Listening history stays on this PC. Discovery and Smart Shuffle count a track af
 - Click a synced lyric to seek or drag the lyrics and release at the desired timestamp. Lyrics Studio accepts plain text and LRC files. Timing corrections stay on this PC.
 - Add personal tags in Now Playing and save searches as presets.
 
+## Lyrics Studio
+
+Open **Lyrics Studio > Find lyrics** to search [LRCLIB](https://lrclib.net/docs) for the current recording. You can edit the title and artist without changing your library. Compare the artist, release, length and preview, then choose **Use in editor**. Searches try full-width normalization and alternative Chinese title spellings using OpenCC. The original lyric text stays in its source script. See [OpenCC notices](public/opencc-notices.txt).
+
+**Settings > Lyrics** enables optional online matching for missing lyrics during playback. Saved lyrics take priority, followed by Navidrome. Online search sends the song title and sometimes the artist to LRCLIB. The search uses a separate HTTPS client without Navidrome credentials. Automatic matching requires a single synced candidate with a matching normalized title, matching artist or alias and duration within two seconds. Review ambiguous matches manually.
+
+- Import a UTF-8 TXT, LRC, SRT or WebVTT file up to 1 MB. For a YouTube video you manage, export captions first. Oto converts cue start times to LRC. Styling and end times are discarded.
+- In **Sync**, choose a line and use **Stamp & advance** as each line starts. Use the waveform to seek, adjust a line by 100 ms, or enter a global offset. Positive offsets delay the lyrics.
+- **Save locally** keeps your edit and an original copy on this PC. **Export LRC** writes the draft with its offset to Downloads. Existing files are preserved. Oto does not upload lyrics to Navidrome.
+
 ## Development
 
 The Rust backend handles authentication and library discovery. It relays media through a loopback port with a random per-session URL. The Svelte interface uses WebView2 for audio playback and visualization.
