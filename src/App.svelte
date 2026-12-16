@@ -45,6 +45,29 @@
   let searchTitle = "",
     searchArtist = "",
     manualJob: ReturnType<typeof lookup> | undefined;
+  import UndoUpload from "./UndoUpload.svelte";
+  let rejected = false;
+  function rejectLyrics(persist = true) {
+    if (!profile || (persist && sync.state === "Uploading…")) return;
+    ++syncEpoch;
+    pendingUpload = false;
+    rejected = true;
+    reviewing = false;
+    finding = false;
+    pendingLyrics = false;
+    source = "";
+    marks = [];
+    cuts = savedCuts = {};
+    timing = savedTiming = 0;
+    sync = { state: "Lyrics rejected" };
+    if (persist) profile.save({ ["lyrics:rejected:" + song.id]: "true" });
+  }
+  function undoRejection() {
+    profile?.save({ ["lyrics:rejected:" + song.id]: "false" });
+    rejected = false;
+    attempted = -1;
+    loadLyrics(revision);
+  }
   function reviewLyrics() {
     searchTitle = song.title;
     searchArtist = song.artist;
@@ -78,8 +101,148 @@
     });
     return job;
   }
+  import {
+    publishAutomatically,
+    waiting,
+    verifySaved,
+    confirmed,
+    type UploadOptions,
+    type UploadKind,
+    type Line,
+    type Status,
+    type Proof,
+  } from "./lyricSync";
+  import LyricStatus from "./LyricStatus.svelte";
+  let uploads: UploadOptions = { discovered: false, edited: false };
+  let sync: Status = { state: "No lyrics" },
+    syncEpoch = 0;
+  function configureUploads(next: UploadOptions) {
+    const before = uploads;
+    uploads = next;
+    profile?.save({ uploadOptions: JSON.stringify(next) });
+    if (
+      !before[savedKind()] &&
+      next[savedKind()] &&
+      sync.state !== "Uploading…" &&
+      sync.state !== "Verified in Navidrome" &&
+      sync.state !== waiting &&
+      sync.state !== "Checking…"
+    ) {
+      pendingUpload = true;
+      publishOnPlayback();
+    }
+  }
+  function proofKey(id: string) {
+    return "lyrics:bridge:" + id;
+  }
+  function recordSync(status: Status) {
+    sync = status;
+    if (status.state !== "Uploading…")
+      profile?.save({
+        ["lyrics:issue:" + song.id]: JSON.stringify(
+          status.state === waiting ||
+            status.state === "Sync failed" ||
+            status.state === "Review required"
+            ? status
+            : null,
+        ),
+      });
+    if (status.state === waiting) {
+      const epoch = syncEpoch,
+        owner = profile,
+        id = song.id;
+      const timeline = applyTiming(
+        retime(parseLyrics(source), savedCuts),
+        savedTiming,
+      );
+      const active = () =>
+        syncEpoch === epoch &&
+        owner === profile &&
+        sync.state === waiting &&
+        !rejected;
+      void verifySaved(() => invoke("lyrics", { id }), timeline, active).then(
+        (ok) => {
+          if (!active()) return;
+          if (ok) recordSync({ state: "Verified in Navidrome" });
+          else
+            sync = {
+              state: waiting,
+              detail:
+                "Still waiting. Check the Navidrome library scan and lyrics priority.",
+            };
+        },
+      );
+    }
+  }
+  let pendingUpload = false;
+  function savedKind(): UploadKind {
+    return profile?.read("lyrics:origin:" + song.id) === "edited" ||
+      savedTiming ||
+      Object.keys(savedCuts).length
+      ? "edited"
+      : "discovered";
+  }
+  function publishOnPlayback() {
+    if (
+      !pendingUpload ||
+      !media ||
+      !profile ||
+      rejected ||
+      audio.paused ||
+      !playing ||
+      reviewing
+    )
+      return;
+    const saved = profile.docs["lyrics:" + song.id];
+    if (!saved || !uploads[savedKind()]) return;
+    pendingUpload = false;
+    syncSave(
+      savedKind(),
+      applyTiming(retime(parseLyrics(saved), savedCuts), savedTiming),
+    );
+  }
+  function syncSave(kind: UploadKind, timeline: Line[]) {
+    pendingUpload = false;
+    const epoch = ++syncEpoch,
+      id = song.id,
+      owner = profile;
+    const state = kind === "edited" ? "Local changes" : "Local only";
+    recordSync({ state });
+    owner?.save({ ["lyrics:origin:" + id]: JSON.stringify(kind) });
+    if (!media || !owner || !uploads[kind]) return;
+    sync = { state: "Uploading…" };
+    void publishAutomatically({
+      kind,
+      lines: timeline,
+      id,
+      proof: owner.read(proofKey(id)),
+      call: invoke,
+      active: () => epoch === syncEpoch && owner === profile && uploads[kind],
+      remember: (proof) =>
+        owner.save({
+          [proofKey(id)]: JSON.stringify(proof),
+          ["lyrics:withdrawn:" + id]: "null",
+        }),
+    }).then((status) => {
+      if (epoch === syncEpoch) recordSync(status);
+    });
+  }
+  function publisher(version: number) {
+    return (status: Status, proof?: Proof | null) => {
+      if (version !== revision) return;
+
+      ++syncEpoch;
+      recordSync(status);
+      if (proof !== undefined)
+        profile?.save({
+          [proofKey(song.id)]: JSON.stringify(proof),
+          ["lyrics:withdrawn:" + song.id]: "null",
+        });
+    };
+  }
   function useLyrics(text: string, fromTimeline = false) {
     if (!text.trim() || (source.trim() && !reviewing && !fromTimeline)) return;
+    rejected = false;
     const originalKey = "lyrics:original:" + song.id;
     const original = profile?.docs[originalKey] || source || text;
     marks = [];
@@ -90,10 +253,12 @@
     profile?.save({
       ["lyrics:" + song.id]: text,
       [originalKey]: original,
+      ["lyrics:rejected:" + song.id]: "false",
       ["lyrics:timing:" + song.id]: "0",
       ["lyrics:marks:" + song.id]: "[]",
       ["lyrics:cuts:" + song.id]: "{}",
     });
+    syncSave(fromTimeline ? "edited" : "discovered", parseLyrics(text));
   }
   function setAutomatic(enabled: boolean) {
     automatic = enabled;
@@ -103,6 +268,7 @@
   async function autoFind() {
     const version = revision;
     if (
+      rejected ||
       !automatic ||
       reviewing ||
       !media ||
@@ -118,6 +284,7 @@
     try {
       const best = firstTitleMatch(await currentSearch());
       if (
+        rejected ||
         !automatic ||
         reviewing ||
         version !== revision ||
@@ -262,6 +429,7 @@
     });
     savedTiming = timing;
     savedCuts = cuts;
+    syncSave("edited", lyrics);
   }
 
   $: current = lyrics.findLastIndex((l) => l.time >= 0 && l.time <= time);
@@ -287,6 +455,11 @@
   }
   function useProfile(next: Profile) {
     profile = next;
+    const storedUploads = next.read("uploadOptions");
+    uploads = {
+      discovered: storedUploads?.discovered === true,
+      edited: storedUploads?.edited === true,
+    };
     automatic = next.read("autoLyrics") === true;
     prefs = preferences(next.read("playback") || {});
     tags = next.read("tags") || {};
@@ -600,11 +773,6 @@
     queuePage = Math.floor(i / queueSize) + 1;
     song = queue[i];
     levels = new Map();
-    marks = profile?.read("lyrics:marks:" + song.id) || [];
-    cuts = savedCuts = profile?.read("lyrics:cuts:" + song.id) || {};
-    const stored = profile?.read("lyrics:timing:" + song.id);
-    timing = savedTiming = Number.isSafeInteger(stored) ? stored : 0;
-
     time = seconds;
     error = "";
     audio.src = media ? media + "/audio/" + encodeURIComponent(song.id) : loop;
@@ -620,15 +788,63 @@
     checkpoint();
     finding = false;
     searchJob = undefined;
-    const version = ++revision;
+    loadLyrics(++revision);
+    if (start) play();
+  }
+  function loadLyrics(version: number) {
+    pendingUpload = false;
+    rejected = profile?.read("lyrics:rejected:" + song.id) === true;
+    if (rejected) {
+      rejectLyrics(false);
+      showTags = false;
+      return;
+    }
+    marks = profile?.read("lyrics:marks:" + song.id) || [];
+    cuts = savedCuts = profile?.read("lyrics:cuts:" + song.id) || {};
+    const stored = profile?.read("lyrics:timing:" + song.id);
+    timing = savedTiming = Number.isSafeInteger(stored) ? stored : 0;
+
     const saved = profile?.docs["lyrics:" + song.id] ?? null;
     reviewing = showTags = false;
     source = saved ?? (media ? "" : sample);
+    const epoch = ++syncEpoch;
+    const localState: Status = profile?.read("lyrics:issue:" + song.id) ?? {
+      state:
+        profile?.read("lyrics:origin:" + song.id) === "edited"
+          ? "Local changes"
+          : "Local only",
+    };
+    sync = { state: media ? "Checking…" : "No lyrics" };
     pendingLyrics = !!media && !saved;
-    if (pendingLyrics)
+    if (media)
       invoke<any[]>("lyrics", { id: song.id })
         .then((result) => {
-          if (version !== revision || !result?.length) return;
+          if (version !== revision || epoch !== syncEpoch) return;
+          if (saved) {
+            const timeline = applyTiming(
+              retime(parseLyrics(saved), savedCuts),
+              savedTiming,
+            );
+            if (confirmed(result, timeline)) {
+              sync = { state: "Verified in Navidrome" };
+              if (profile?.read("lyrics:issue:" + song.id)) recordSync(sync);
+            } else if (
+              localState.state === waiting ||
+              localState.detail?.startsWith("File saved, but Navidrome") ||
+              localState.detail === "Saved but not confirmed by Navidrome."
+            ) {
+              recordSync({ state: waiting });
+            } else {
+              sync = localState;
+              pendingUpload = true;
+              publishOnPlayback();
+            }
+            return;
+          }
+          if (!result?.length) {
+            sync = { state: "No lyrics" };
+            return;
+          }
           const set = result.find((x) => x.synced) || result[0];
           source = (set.line || [])
             .map(
@@ -640,15 +856,23 @@
                   : "") + l.value,
             )
             .join("\n");
+          sync = confirmed(result, parseLyrics(source))
+            ? { state: "Verified in Navidrome" }
+            : { state: source.trim() ? "On Navidrome" : "No lyrics" };
         })
-        .catch(() => {})
+        .catch(() => {
+          if (epoch === syncEpoch)
+            sync = {
+              state: "Sync failed",
+              detail: "Could not verify lyrics with Navidrome.",
+            };
+        })
         .finally(() => {
           if (version === revision) {
             pendingLyrics = false;
             void autoFind();
           }
         });
-    if (start) play();
   }
 
   async function signOut() {
@@ -1135,6 +1359,7 @@
   onvolumechange={() => checkpoint()}
   onplaying={() => {
     playing = true;
+    publishOnPlayback();
     void autoFind();
     profile?.start(
       song.id,
@@ -1359,11 +1584,19 @@
                   >
                     <input
                       type="checkbox"
-                      checked={automatic}
+                      checked={automatic && !rejected}
+                      disabled={rejected}
                       onchange={(e) => setAutomatic(e.currentTarget.checked)}
                     /> Auto-find
                   </label>{/if}
               </div>
+              {#if media}<div class="lyricState">
+                  <LyricStatus
+                    status={timing !== savedTiming || cuts !== savedCuts
+                      ? { state: "Local changes" }
+                      : sync}
+                  />
+                </div>{/if}
               {#if lyrics.length && !reviewing}
                 {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
               {:else if reviewing}
@@ -1442,16 +1675,28 @@
                       {:catch}<p>
                           Could not reach LRCLIB. Try again later.
                         </p>{/await}{/if}
+                    {#if media && !rejected && lyrics.length}
+                      <button
+                        class="reject"
+                        disabled={sync.state === "Uploading…"}
+                        onclick={() => rejectLyrics()}
+                      >
+                        No version is correct
+                      </button>
+                    {/if}
                   </div>
                 {/key}
               {:else}
                 <div class="emptyLyrics">
                   <Icon name="Lyrics Studio" size={34} />
-                  <p>
-                    {pendingLyrics || finding
-                      ? "Finding lyrics…"
-                      : "No lyrics available"}
-                  </p>
+                  {#if rejected}
+                    <p>Auto-find is paused for this song.</p>
+                    <button onclick={undoRejection}>Undo rejection</button>
+                  {:else}<p>
+                      {pendingLyrics || finding
+                        ? "Finding lyrics…"
+                        : "No lyrics available"}
+                    </p>{/if}
                   {#if media && !pendingLyrics && !finding}
                     <button
                       class="gold"
@@ -1461,6 +1706,12 @@
                       <Icon name="search" size={16} />Search lyrics by title
                     </button>
                   {/if}
+                  {#if rejected && profile}<div class="serverUndo">
+                      {#key revision}<UndoUpload
+                          owner={profile}
+                          id={song.id}
+                        />{/key}
+                    </div>{/if}
                 </div>
               {/if}
             </div>
@@ -1468,6 +1719,8 @@
         {:else if page === "Lyrics Studio"}
           {#key revision}
             <Studio
+              {sync}
+              publishEvent={publisher(revision)}
               connected={!!media}
               {song}
               {cover}
@@ -1499,7 +1752,9 @@
               role="group"
               aria-labelledby="connection-title"
             >
-              <h2 id="connection-title">Connection</h2>
+              <h2 id="connection-title">
+                <Icon name="monitor" size={19} /> Connection
+              </h2>
               {#if media}
                 <div class="account">
                   <div>
@@ -1614,7 +1869,9 @@
               role="group"
               aria-labelledby="appearance-title"
             >
-              <h2 id="appearance-title">Appearance</h2>
+              <h2 id="appearance-title">
+                <Icon name="artwork" size={19} /> Appearance
+              </h2>
               <div class="effects">
                 <button
                   type="button"
@@ -1828,12 +2085,9 @@
                   </p>
                 {/if}
               </div>{/if}
-            {#if media && isTauri()}<BridgeSettings />{/if}<Playback
-              {prefs}
-              {configure}
-            />
+            <Playback {prefs} {configure} />
             <div>
-              <h2>Lyrics</h2>
+              <h2><Icon name="Lyrics Studio" size={19} /> Lyrics</h2>
               <label>
                 <input
                   type="checkbox"
@@ -1848,6 +2102,10 @@
                 another recording.
               </p>
             </div>
+            {#if media && isTauri()}<BridgeSettings
+                {uploads}
+                {configureUploads}
+              />{/if}
             <p class="hint tray-hint">
               Closing the window keeps Oto in the system tray. Right-click the
               cassette to quit.

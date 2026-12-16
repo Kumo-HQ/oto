@@ -39,6 +39,7 @@ export class Profile {
           "playback",
           "overrides",
           "autoLyrics",
+          "uploadOptions",
         ].includes(name) ||
         name.startsWith("lyrics:")
       )

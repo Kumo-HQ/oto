@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Status, Proof } from "./lyricSync";
+  import LyricStatus from "./LyricStatus.svelte";
+  export let sync: Status,
+    publishEvent: (status: Status, proof?: Proof | null) => void;
   import Publish from "./Publish.svelte";
   export let connected = false;
   import Disc from "./Disc.svelte";
@@ -218,6 +222,9 @@
       <div class="meta">
         <h2 title={song.title}>{song.title}</h2>
         <small>{song.artist}</small>
+        {#if connected}<LyricStatus
+            status={dirty ? { state: "Local changes" } : sync}
+          />{/if}
       </div>
     </div>
     {#if tapping}
@@ -411,11 +418,12 @@
           >
             Cancel
           </button>
-          {#if connected}<Publish {song} lines={preview} {dirty} />{/if}<button
-            class="gold"
-            disabled={!dirty}
-            onclick={save}
-          >
+          {#if connected}<Publish
+              {publishEvent}
+              {song}
+              lines={preview}
+              {dirty}
+            />{/if}<button class="gold" disabled={!dirty} onclick={save}>
             Save timing
           </button>{/if}
       </div>
@@ -484,7 +492,7 @@
     padding-right: 18px;
   }
   .sleeve {
-    width: min(82cqw, calc(100cqh - 68px));
+    width: min(82cqw, calc(100cqh - 98px));
     aspect-ratio: 1;
   }
   .sleeve :global(button.disc) {

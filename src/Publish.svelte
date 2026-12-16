@@ -1,15 +1,20 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { stamp, type Track } from "./music";
+  import { type Track } from "./music";
   export let song: Track,
     lines: { time: number; text: string }[],
     dirty: boolean;
-  type Receipt = {
-    version: string;
-    path: string;
-    previous: string | null;
-    changed: boolean;
-  };
+  import {
+    lrc,
+    confirmed,
+    waiting,
+    type Remote,
+    type Status,
+    type Proof,
+    type Receipt,
+  } from "./lyricSync";
+  export let publishEvent: (status: Status, proof?: Proof | null) => void;
+  let target = "";
   let modal: HTMLDialogElement,
     path = "",
     busy = false,
@@ -23,9 +28,13 @@
     message = "";
     done = false;
     receipt = undefined;
-    body =
-      lines.map((l) => "[" + stamp(l.time) + "]" + l.text).join("\n") + "\n";
+    body = lrc(lines);
     try {
+      const config = await invoke<{ url: string; prefix: string } | null>(
+        "bridge_config",
+        { config: null, forget: false },
+      );
+      target = config ? JSON.stringify([config.url, config.prefix]) : "";
       if (!path) path = await invoke<string>("bridge_path", { id: song.id });
       if (!path)
         message =
@@ -40,6 +49,7 @@
     busy = true;
     message = "";
     try {
+      if (action !== "preview") publishEvent({ state: "Uploading…" });
       const result = await invoke<Receipt>("bridge_sync", {
         path: path.trim(),
         version: action === "preview" ? null : receipt?.version,
@@ -55,35 +65,37 @@
             : result.changed
               ? "Saved to the music folder."
               : "Already identical.";
-        try {
-          const sets = await invoke<
-            {
-              synced: boolean;
-              offset?: number;
-              line: { start: number; value: string }[];
-            }[]
-          >("lyrics", { id: song.id });
-          const matches = sets?.some(
-            (set) =>
-              set.synced &&
-              set.line?.length === lines.length &&
-              set.line.every(
-                (l, i) =>
-                  l.value === lines[i].text &&
-                  Math.abs(
-                    l.start + (set.offset || 0) - lines[i].time * 1000,
-                  ) <= 10,
-              ),
-          );
-          if (action === "publish")
-            message += matches
-              ? " Verified in Navidrome."
-              : " Navidrome has not confirmed these lines. Check lyrics priority or refresh the library.";
-        } catch {
-          message += " Navidrome verification unavailable.";
-        }
+        const proof =
+          action === "restore"
+            ? null
+            : result.changed
+              ? {
+                  path: path.trim(),
+                  version: result.version,
+                  target,
+                  previous: result.previous,
+                }
+              : undefined;
+        const sets = await invoke<Remote[]>("lyrics", { id: song.id }).catch(
+          () => null,
+        );
+        const matches = confirmed(sets, lines);
+        publishEvent(
+          matches
+            ? { state: "Verified in Navidrome" }
+            : action === "restore"
+              ? { state: "Local changes" }
+              : { state: waiting },
+          proof,
+        );
+        if (action === "publish")
+          message += matches
+            ? " Verified in Navidrome."
+            : " Oto will recheck Navidrome in the background.";
       }
     } catch (e) {
+      if (action !== "preview")
+        publishEvent({ state: "Sync failed", detail: String(e) });
       receipt = undefined;
       done = false;
       message = String(e);

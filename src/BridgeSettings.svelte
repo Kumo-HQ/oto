@@ -1,6 +1,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import type { UploadOptions } from "./lyricSync";
+  export let uploads: UploadOptions,
+    configureUploads: (next: UploadOptions) => void;
+  const rules = [
+    {
+      key: "discovered",
+      label: "Auto-upload discovered lyrics",
+      hint: "Publish timed lyrics automatically when found, selected or played from local storage.",
+    },
+    {
+      key: "edited",
+      label: "Auto-upload edited lyrics",
+      hint: "Publish when you save timing changes or finish a new timeline.",
+    },
+  ] as const;
   import Icon from "./Icon.svelte";
   let url = "",
     prefix = "/music",
@@ -16,6 +31,8 @@
         "bridge_config",
         { config: check ? { url, prefix, key } : null, forget },
       );
+      if (forget || (check && saved && info?.url !== saved))
+        configureUploads({ discovered: false, edited: false });
       saved = url = info?.url || "";
       prefix = info?.prefix ?? "/music";
       key = "";
@@ -40,8 +57,7 @@
 <div class="bridgeSettings">
   <h2><Icon name="sliders" size={19} /> Oto Bridge</h2>
   <p class="hint">
-    Publish synced lyrics from Lyrics Studio to a mounted music folder. Uploads
-    are manual.
+    Connect a mounted music folder to publish synced lyrics from Oto.
   </p>
   <form
     onsubmit={(e) => {
@@ -55,9 +71,15 @@
           required
           type="url"
           bind:value={url}
-          placeholder="https://bridge.example.com"
+          placeholder="http://192.168.1.50:4534"
         />
       </label>
+      {#if url.trim().toLowerCase().startsWith("http://")}
+        <p class="hint">
+          HTTP sends the API key and lyrics unencrypted. Use it only on a
+          trusted private network.
+        </p>
+      {/if}
       <div class="pair">
         <label>
           Bridge API key<input
@@ -91,9 +113,98 @@
     </fieldset>
   </form>
   <div role="status">{message}</div>
+  <div class="autoRules">
+    <strong>Automatic publishing</strong>
+    {#each rules as rule}
+      <label>
+        <span>{rule.label}<small>{rule.hint}</small></span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label={rule.label}
+          checked={uploads[rule.key]}
+          disabled={busy || !saved}
+          onchange={(e) =>
+            configureUploads({
+              ...uploads,
+              [rule.key]: e.currentTarget.checked,
+            })}
+        />
+      </label>
+    {/each}
+    <p class="hint">
+      {saved
+        ? "Existing lyrics stay protected. Only previously published, verified files that haven't changed can be updated automatically."
+        : "Test and save your bridge connection to enable automatic publishing."}
+    </p>
+  </div>
 </div>
 
 <style>
+  .autoRules {
+    margin-top: 18px;
+    padding: 15px 16px;
+    background: #1b111b88;
+    border: 1px solid #81505b88;
+    border-radius: 10px;
+  }
+  .autoRules strong {
+    font-size: 14px;
+    color: var(--gold);
+  }
+  .autoRules label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    color: #fff0de;
+    padding: 13px 0;
+    margin: 0;
+    font-size: 15px;
+    border-bottom: 1px solid #ffffff16;
+    cursor: pointer;
+  }
+  .autoRules small {
+    display: block;
+    font-size: 13px;
+    color: #c9acb8;
+    margin-top: 5px;
+  }
+  .autoRules input {
+    appearance: none;
+    width: 40px;
+    height: 22px;
+    background: #543947;
+    padding: 3px;
+    border-radius: 18px;
+    margin: 0;
+    flex: none;
+    cursor: pointer;
+  }
+  .autoRules input:before {
+    content: "";
+    display: block;
+    height: 16px;
+    width: 16px;
+    border-radius: 50%;
+    background: #ffe8d7;
+    transition: transform 0.2s;
+  }
+  .autoRules input:checked {
+    background: #ffb965;
+  }
+  .autoRules input:checked:before {
+    transform: translateX(18px);
+    background: #412031;
+  }
+  .autoRules input:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .autoRules .hint {
+    margin: 10px 0 0;
+  }
+
   h2,
   .actions,
   .pair {

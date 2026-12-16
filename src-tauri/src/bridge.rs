@@ -30,18 +30,39 @@ fn read(entry: &keyring::Entry) -> Result<Config, String> {
         .map_err(|_| "Connect Oto Bridge in Settings first.")?;
     serde_json::from_str(&data).map_err(|_| "Reconnect Oto Bridge in Settings.".into())
 }
-async fn request(c: &Config, payload: Option<Value>) -> Result<Value, String> {
-    let url = Url::parse(&c.url).map_err(|_| "Enter the bridge URL.")?;
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(url.scheme() == "https" || local && url.scheme() == "http")
+fn bridge_url(raw: &str) -> Result<Url, String> {
+    let url =
+        Url::parse(raw).map_err(|_| "Enter a full bridge URL including http:// or https://.")?;
+    let local = match url.host_str() {
+        Some("localhost") => true,
+        Some(host) => match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+            Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+            Err(_) => false,
+        },
+        None => false,
+    };
+    if !(url.scheme() == "https" || url.scheme() == "http" && local)
+        || url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Use HTTPS or a local loopback HTTP address.".into());
+        return Err("Use HTTPS or an HTTP URL with a private LAN IP or localhost.".into());
     }
-    let client = Client::builder()
+    Ok(url)
+}
+async fn request(c: &Config, payload: Option<Value>) -> Result<Value, String> {
+    let url = bridge_url(&c.url)?;
+    let builder = Client::builder();
+    // Plain HTTP is only for direct connections to trusted local destinations.
+    let builder = if url.scheme() == "http" {
+        builder.no_proxy()
+    } else {
+        builder
+    };
+    let client = builder
         .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -49,18 +70,20 @@ async fn request(c: &Config, payload: Option<Value>) -> Result<Value, String> {
     let base = url.as_str().trim_end_matches('/');
     let req = match payload {
         None => client.get(format!("{base}/health")),
+        Some(body) if body.get("sha256").is_some() => {
+            client.post(format!("{base}/v1/resolve")).json(&body)
+        }
         Some(body) => client.post(format!("{base}/v1/lyrics")).json(&body),
     };
-    let response = req
-        .bearer_auth(&c.key)
-        .send()
-        .await
-        .map_err(|_| "Cannot reach Oto Bridge. Check its URL and TLS certificate.")?;
+    let response = req.bearer_auth(&c.key).send().await.map_err(|_| {
+        "Cannot reach Oto Bridge. Check the address, published port and network access."
+    })?;
     match response.status().as_u16() {
         200 => response
             .json()
             .await
             .map_err(|_| "Unexpected bridge response.".into()),
+        404 => Err("Update Oto Bridge to 0.3.0 for automatic file matching.".into()),
         401 | 403 => Err("Bridge key rejected.".into()),
         409 => Err("File changed or unsupported. Preview again before saving.".into()),
         400 | 422 => Err("Check the relative audio path and synced lyrics.".into()),
@@ -123,11 +146,60 @@ pub async fn bridge_path(
         .as_str()
         .unwrap_or("")
         .replace('\\', "/");
-    if c.prefix.is_empty() {
-        return Ok(String::new());
-    }
     let prefix = format!("{}/", c.prefix.trim_end_matches('/'));
-    Ok(path.strip_prefix(&prefix).unwrap_or("").to_owned())
+    if c.prefix.starts_with('/') || c.prefix.as_bytes().get(1..3) == Some(b":/") {
+        if let Some(relative) = path.strip_prefix(&prefix) {
+            return Ok(relative.to_owned());
+        }
+    }
+    Ok(String::new())
+}
+
+#[tauri::command]
+pub async fn bridge_resolve(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+    id: String,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let s = session(&state)?;
+    let c = read(&entry(&app, &s)?)?;
+    let song = s.api("getSong", &[("id", &id)]).await?;
+    let size = song["song"]["size"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("Missing recording size.")?;
+    let len = size.min(65536);
+    let start = (size - len) / 2;
+    let end = start + len - 1;
+    let mut res = s
+        .request("download")
+        .query(&[("id", &id)])
+        .header("Range", format!("bytes={start}-{end}"))
+        .send()
+        .await
+        .map_err(|_| "Cannot read original recording.")?;
+    if res.status() != 206
+        || res
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            != Some(format!("bytes {start}-{end}/{size}").as_str())
+        || res.content_length() != Some(len)
+    {
+        return Err("Navidrome did not provide the requested original audio sample.".into());
+    }
+    let mut hash = Sha256::new();
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|_| "Incomplete recording sample.")?
+    {
+        hash.update(chunk);
+    }
+    let payload = json!({"size":size,"sha256":hash.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>()});
+    let result = request(&c, Some(payload)).await?;
+    Ok(result["path"].as_str().unwrap_or("").to_owned())
 }
 
 #[tauri::command]
@@ -146,4 +218,78 @@ pub async fn bridge_sync(
         Some(json!({"path":path,"version":version,"lyrics":lyrics,"restore":restore})),
     )
     .await
+}
+
+#[tauri::command]
+pub async fn bridge_undo(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+    path: String,
+    version: String,
+    target: String,
+    restore: Option<String>,
+) -> Result<Value, String> {
+    let s = session(&state)?;
+    let c = read(&entry(&app, &s)?)?;
+    if serde_json::to_string(&[&c.url, &c.prefix]).unwrap() != target {
+        return Err(
+            "Reconnect the original bridge and music root before undoing this upload.".into(),
+        );
+    }
+    let mut payload = json!({"path":path,"version":version});
+    if let Some(hash) = restore {
+        payload["restore"] = json!(hash);
+    } else {
+        payload["archive"] = json!(true);
+    }
+    let result = request(&c, Some(payload)).await.map_err(|err| {
+        if err.starts_with("Check the relative") {
+            String::from("Use Oto Bridge 0.3.0 or later for archiving. Check the audio file path.")
+        } else {
+            err
+        }
+    })?;
+    if result["changed"] != true {
+        return Err("Bridge did not change the server file.".into());
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn accepts_private_addresses_and_https() {
+        for url in [
+            "http://192.168.2.20:4534",
+            "http://10.0.0.9:4450",
+            "http://172.16.0.1",
+            "http://172.31.255.254:4534",
+            "http://[fd00::5]:4534",
+            "http://localhost",
+            "http://127.0.0.1",
+            "http://[::1]",
+            "https://bridge.example.com",
+        ] {
+            assert!(bridge_url(url).is_ok(), "{url}");
+        }
+    }
+    #[test]
+    fn rejects_nonlocal_http_and_ambiguous_urls() {
+        for url in [
+            "http://example.com",
+            "http://8.8.8.8",
+            "http://172.32.0.1",
+            "http://172.15.0.1",
+            "http://169.254.169.254",
+            "http://192.168.1.5.example.com",
+            "http://localhost@public.example",
+            "http://user@192.168.0.1",
+            "http://192.168.0.1?token=abc",
+            "ftp://localhost",
+            "http://[2001:db8::1]",
+        ] {
+            assert!(bridge_url(url).is_err(), "{url}");
+        }
+    }
 }

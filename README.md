@@ -23,9 +23,14 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 
 ## Publish synced lyrics
 
-[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager. Use HTTPS for remote servers.
+[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager. Enter a base URL such as `http://192.168.1.50:4534` using the server’s LAN IP and published port. Do not append `/health`. HTTP sends the key and lyrics unencrypted and is limited to private IPs and loopback. Use HTTPS outside a trusted LAN.
 
-In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**. Check the audio path relative to the shared folder, preview the LRC and confirm. Navidrome may supply a virtual path. If real paths are unavailable, enter the relative filename manually. The bridge backs up existing lyrics, and Oto reads the server's synced lyrics back for verification. Uploads are always manual.
+In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**. Check the audio path relative to the shared folder, preview the LRC and confirm. Navidrome may supply a virtual path. If real paths are unavailable, enter the relative filename manually. The bridge backs up existing lyrics, and Oto reads the server's synced lyrics back for verification. Publishing is manual by default. Under **Settings → Oto Bridge → Automatic publishing**, enable either option after testing your connection.
+
+- **Auto-upload discovered lyrics** publishes the timed match you see during playback, including previous local matches and versions you select. Artist and duration help rank results but never require approval. Enable Auto-find separately to search for missing lyrics.
+- **Auto-upload edited lyrics** publishes saved timing changes and completed timelines. Saved local lyrics are checked again on playback, one song at a time. Rejected songs and untimed text are skipped.
+- Both modes can update an unchanged file previously published and verified by this profile. Existing unrelated lyrics and outside edits are protected. Use **Change version** to correct a recording.
+- For virtual paths, Bridge 0.3.0 can locate a unique file by size and SHA-256 of the middle 64 KiB. This requires access to original audio downloads with range support. Only the size and hash go to the bridge. If there is no unique match, set the relative path in Lyrics Studio. While the server catches up, **Saved · awaiting Navidrome** means the bridge has saved the file. Oto retries the read five times over roughly 48 seconds without repeating the write, then checks again when the track loads. **Verified in Navidrome** means the returned lines and timing match.
 
 ## Desktop
 
@@ -73,6 +78,10 @@ Listening history stays on this PC. Discovery and Smart Shuffle count a track af
 The queue stays below the CD on the left. The right column shows saved lyrics or lyrics from Navidrome. If neither is available, choose **Search lyrics by title** to review [LRCLIB](https://lrclib.net/docs) matches. Expand a recording and choose **Use these lyrics** to save it on this PC. Searches try alternative Chinese title spellings using OpenCC. See [OpenCC notices](public/opencc-notices.txt).
 
 **Settings > Lyrics** enables optional online matching for missing lyrics during playback. Saved lyrics take priority, followed by Navidrome. Online search sends the song title and sometimes the artist to LRCLIB. The search uses a separate HTTPS client without Navidrome credentials. Auto-find saves the first result with a matching title, including normalized title variants. Artist, album, timing and duration help rank recordings. If the wrong version plays, choose **Change version** in Now Playing. When lyrics are missing, use **Now Playing > Search lyrics by title** to review the results in place. **Auto-find** controls playback lookup for the signed-in profile. Only songs you play are eligible for automatic lookup.
+
+In **Now Playing**, open **Change version** and choose **No version is correct** below the results to hide this song’s lyrics and pause automatic matching and publishing for this local profile. Your edits remain available. Choose **Undo rejection** or manually select a replacement to resume.
+
+Rejection alone leaves the server untouched. For a recorded upload, **Undo server upload** lets you review the audio path and restore the previous LRC or archive a newly created LRC (Bridge 0.3.0 or later). **Restore archived upload** reverses that server action. Changed files are protected. Allow Navidrome time to rescan.
 
 ## Lyrics Studio
 
