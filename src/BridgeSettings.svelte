@@ -15,6 +15,11 @@
       label: "Auto-upload edited lyrics",
       hint: "Publish when you save timing changes or finish a new timeline.",
     },
+    {
+      key: "emotions",
+      label: "Auto-sync emotion tags",
+      hint: "Back up and update supported MP3s when you play a tagged song, finish analysis or save emotions. Personal tags stay local.",
+    },
   ] as const;
   import Icon from "./Icon.svelte";
   let url = "",
@@ -32,7 +37,7 @@
         { config: check ? { url, prefix, key } : null, forget },
       );
       if (forget || (check && saved && info?.url !== saved))
-        configureUploads({ discovered: false, edited: false });
+        configureUploads({ discovered: false, edited: false, emotions: false });
       saved = url = info?.url || "";
       prefix = info?.prefix ?? "/music";
       key = "";

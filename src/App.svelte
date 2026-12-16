@@ -119,6 +119,8 @@
   function configureUploads(next: UploadOptions) {
     const before = uploads;
     uploads = next;
+    if (next.emotions && !before.emotions && playing) void syncMood("auto");
+    if (!next.emotions && before.emotions) resetVerification();
     profile?.save({ uploadOptions: JSON.stringify(next) });
     if (
       !before[savedKind()] &&
@@ -362,6 +364,176 @@
   let tags: Record<string, string[]> = {},
     presets: Record<string, string> = {},
     preset = "";
+  import TagDialog from "./TagDialog.svelte";
+  import { moodInfo, type Analysis, type Mood } from "./emotions";
+  let moods: Record<string, Mood> = {},
+    available = false,
+    autoMood = localStorage.otoMood !== "off",
+    guard = localStorage.otoGuard !== "off",
+    effectsOn = localStorage.otoEffects !== "off";
+  let working = "",
+    moodMessage = "",
+    attemptMood = -1,
+    moodTimer = 0;
+  $: localStorage.otoMood = autoMood ? "on" : "off";
+  $: localStorage.otoGuard = guard ? "on" : "off";
+  $: localStorage.otoEffects = effectsOn ? "on" : "off";
+  $: emotion = moodInfo(moods[song.id], song.moods);
+  $: effect = atmosphere && effectsOn ? emotion.effect : "none";
+  $: embeddedMoods = new Map(library.map((track) => [track.id, track.moods]));
+  $: searchTags = Object.fromEntries(
+    [...new Set([...Object.keys(tags), ...Object.keys(moods)])].map((id) => [
+      id,
+      [...(tags[id] || []), ...moodInfo(moods[id], embeddedMoods.get(id)).tags],
+    ]),
+  );
+  import { emotionPreview, publishEmotions, sameTags } from "./emotionSync";
+  let verification = "Local only",
+    detail = "",
+    run = 0,
+    attemptedMoodSync = -1;
+  let receipt: string[] | undefined;
+  function resetVerification() {
+    run++;
+    attemptedMoodSync = -1;
+    receipt = undefined;
+    verification = "Local only";
+    detail = "";
+  }
+  async function syncMood(mode: "auto" | "check" | "published") {
+    const { id } = song,
+      owner = profile,
+      m = moods[id];
+    if (!owner || !media || !isTauri()) return;
+    const tags = moodInfo(m, song.moods).tags;
+    if (
+      mode === "auto" &&
+      (!uploads.emotions ||
+        !(m?.added?.length || m?.removed?.length || m?.analysis) ||
+        (!tags.length && !m.removed?.length))
+    )
+      return;
+    const token = ++run;
+    const active = () => token === run && owner === profile && song.id === id;
+    detail = "";
+    if (mode === "published") receipt = tags;
+    if (mode === "auto") {
+      attemptedMoodSync = revision;
+      verification = "Syncing...";
+      try {
+        const preview = await emotionPreview(id, tags);
+        if (!active() || !uploads.emotions) return;
+        if (!sameTags(preview.current.emotions, tags)) {
+          if (
+            preview.current.emotions.some(
+              (t) => !tags.includes(t) && !m.removed?.includes(t),
+            )
+          )
+            throw Error(
+              "The file has additional emotions. Review them with Sync emotions.",
+            );
+          await publishEmotions(preview);
+          if (!active()) return;
+        }
+        receipt = tags;
+      } catch (e) {
+        if (active()) {
+          verification = "Sync failed";
+          detail = String(e);
+        }
+        return;
+      }
+    }
+    const saved = receipt && sameTags(receipt, tags);
+    verification = "Checking...";
+    for (const delay of saved ? [0, 1500, 3000, 6000, 12000, 25000] : [0]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!active()) return;
+      try {
+        const remote = await invoke<string[]>("navidrome_moods", { id });
+        if (!active()) return;
+        const actual = moodInfo({}, remote).tags;
+        if (
+          (tags.length || saved || m?.removed?.length) &&
+          sameTags(actual, tags)
+        ) {
+          verification = "Verified in Navidrome";
+          detail = "";
+          return;
+        }
+        verification = saved
+          ? "Waiting for scan"
+          : actual.length
+            ? "Tags differ"
+            : "Local only";
+        detail = saved
+          ? "File saved. Tap the tick after Navidrome scans the song."
+          : "";
+      } catch {
+        if (!active()) return;
+        verification = "Check failed";
+        detail =
+          (saved ? "File saved. " : "") +
+          "Could not read emotions from Navidrome. Tap to retry.";
+      }
+    }
+  }
+  function saveMood(id: string, m: Mood) {
+    moods = { ...moods, [id]: m };
+    profile?.save({ ["emotion:" + id]: JSON.stringify(m) });
+  }
+  function scheduleMood(delay = 3200) {
+    clearTimeout(moodTimer);
+    if (
+      available &&
+      autoMood &&
+      media &&
+      playing &&
+      !working &&
+      !moods[song.id]?.analysis &&
+      attemptMood !== revision
+    )
+      moodTimer = window.setTimeout(() => analyzeMood(false), delay);
+  }
+  async function analyzeMood(manual: boolean) {
+    if (
+      working ||
+      !media ||
+      !available ||
+      !profile ||
+      (!manual && (!autoMood || !playing || moods[song.id]?.analysis))
+    )
+      return;
+    clearTimeout(moodTimer);
+    const id = song.id,
+      owner = profile,
+      version = revision;
+    working = id;
+    moodMessage = "";
+    attemptMood = version;
+    let delay = 3200;
+    try {
+      const analysis = await invoke<Analysis>("analyze_emotion", {
+        id,
+        guard: !manual && guard,
+      });
+      if (owner === profile) {
+        saveMood(id, { ...moods[id], analysis });
+        if (song.id === id) void syncMood("auto");
+      }
+    } catch (e) {
+      if (owner === profile && version === revision) {
+        if (String(e) === "GPU busy") {
+          moodMessage = "GPU busy · retrying in 30 seconds";
+          attemptMood = -1;
+          delay = 30000;
+        } else moodMessage = String(e);
+      }
+    } finally {
+      working = "";
+      scheduleMood(delay);
+    }
+  }
   const queueSize = 20;
   let queuePage = 1,
     queueList: HTMLDivElement,
@@ -458,11 +630,19 @@
     const storedUploads = next.read("uploadOptions");
     uploads = {
       discovered: storedUploads?.discovered === true,
+      emotions: storedUploads?.emotions === true,
       edited: storedUploads?.edited === true,
     };
     automatic = next.read("autoLyrics") === true;
     prefs = preferences(next.read("playback") || {});
     tags = next.read("tags") || {};
+    moods = Object.fromEntries(
+      Object.keys(next.docs)
+        .filter((k) => k.startsWith("emotion:"))
+        .map((k) => [k.slice(8), next.read(k)]),
+    );
+    moodMessage = "";
+    attemptMood = -1;
     presets = next.read("presets") || {};
     overrides = next.read("overrides") || {};
     activePreset = "";
@@ -772,6 +952,8 @@
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
     song = queue[i];
+    clearTimeout(moodTimer);
+    moodMessage = "";
     levels = new Map();
     time = seconds;
     error = "";
@@ -788,6 +970,7 @@
     checkpoint();
     finding = false;
     searchJob = undefined;
+    resetVerification();
     loadLyrics(++revision);
     if (start) play();
   }
@@ -1012,6 +1195,8 @@
         .filter((line) => line.time >= 0)
         .map((line) => [line.time, line.text.slice(0, 160)]),
       spectrum: spectrum(),
+      emotion: { ...emotion, personal: tags[song.id] || [] },
+      atmosphere: { effect, palette, enabled: atmosphere },
       duration: Math.floor(duration || 0),
       artId,
       pixelated: pixel,
@@ -1308,6 +1493,13 @@
     };
   }
   onMount(() => {
+    if (isTauri())
+      void invoke<boolean>("emotion_available")
+        .then((ok) => {
+          available = ok;
+          scheduleMood();
+        })
+        .catch(() => {});
     const cleanupDesktop = setupDesktop();
     const reporter = window.setInterval(publish, 125);
     apiKey = localStorage.method === "key";
@@ -1326,6 +1518,7 @@
       URL.revokeObjectURL(loop);
       cleanupDesktop?.();
       clearInterval(reporter);
+      clearTimeout(moodTimer);
       clearTimeout(labelTimer);
       navigator.mediaDevices?.removeEventListener("devicechange", nameOutput);
       window.removeEventListener("oto-control", controls);
@@ -1358,7 +1551,9 @@
   }}
   onvolumechange={() => checkpoint()}
   onplaying={() => {
+    if (attemptedMoodSync !== revision) void syncMood("auto");
     playing = true;
+    scheduleMood();
     publishOnPlayback();
     void autoFind();
     profile?.start(
@@ -1384,7 +1579,38 @@
     (error = "Audio unavailable. Check the stream or choose another song.")}
 ></audio>
 
+{#if showTags}
+  {#key revision}<TagDialog
+      {song}
+      mood={moods[song.id] || {}}
+      canSync={!!media && isTauri()}
+      personal={tags[song.id] || []}
+      close={() => (showTags = false)}
+      {verification}
+      {detail}
+      check={() => syncMood("check")}
+      save={(m, t, published) => {
+        saveMood(song.id, m);
+        tags = { ...tags, [song.id]: t };
+        profile?.save({ tags: JSON.stringify(tags) });
+        if (published) void syncMood("published");
+        else {
+          showTags = false;
+          void syncMood("auto");
+        }
+      }}
+      available={available && !!media}
+      running={!!working}
+      status={working === song.id
+        ? "Analyzing on this PC…"
+        : working
+          ? "Finishing the previous song…"
+          : moodMessage}
+      analyze={() => analyzeMood(true)}
+    />{/key}
+{/if}
 {#if atmosphere}<Atmosphere
+    {effect}
     {playing}
     {palette}
     track={song.id}
@@ -1508,37 +1734,37 @@
                   {#if song.album}<small title={song.album}>
                       {song.album}
                     </small>{/if}
+                  <div class="moodChips">
+                    {#each [...emotion.tags, ...(tags[song.id] || [])].slice(0, 3) as tag}
+                      <button
+                        title="Manage tags"
+                        onclick={() => (showTags = true)}
+                      >
+                        {tag}
+                      </button>
+                    {/each}
+                    {#if working === song.id || moodMessage}<button
+                        onclick={() => (showTags = true)}
+                        title={moodMessage || "Analyzing on this PC"}
+                      >
+                        {working === song.id
+                          ? "Analyzing…"
+                          : moodMessage.startsWith("GPU busy")
+                            ? "Waiting for GPU"
+                            : "Analysis unavailable"}
+                      </button>{/if}
+                  </div>
                 </div>
               </div>
               <div class="listenHead">
                 <strong>Queue</strong><small>{pos + 1} / {queue.length}</small>
                 <button
-                  aria-expanded={showTags}
-                  onclick={() => (showTags = !showTags)}
+                  aria-haspopup="dialog"
+                  onclick={() => (showTags = true)}
                 >
-                  Tags
+                  Manage tags
                 </button>
               </div>
-              {#if showTags}<div class="tagDrawer">
-                  <p>
-                    {[song.genre, ...(song.moods || [])]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                  <label>
-                    Personal tags, separated by commas<input
-                      value={tags[song.id]?.join(", ") || ""}
-                      onchange={(e) => {
-                        tags[song.id] = e.currentTarget.value
-                          .split(",")
-                          .map((t) => t.trim())
-                          .filter(Boolean);
-                        profile?.save({ tags: JSON.stringify(tags) });
-                      }}
-                      placeholder="Anime, Driving"
-                    />
-                  </label>
-                </div>{/if}
               <div class="scroll queue" bind:this={queueList}>
                 {#each queue.slice(queueStart, queueStart + queueSize) as s, i (s.id)}
                   <button
@@ -1899,6 +2125,59 @@
                 </button>
               </div>
             </div>
+            <div
+              class="appearance"
+              role="group"
+              aria-labelledby="emotion-title"
+            >
+              <h2 id="emotion-title">
+                <Icon name="waveform" size={19} />Emotions
+              </h2>
+              <div class="effects">
+                <button
+                  class="effect"
+                  disabled={!available}
+                  aria-pressed={available && autoMood}
+                  onclick={() => {
+                    autoMood = !autoMood;
+                    scheduleMood();
+                  }}
+                >
+                  <Icon name="waveform" size={30} /><strong>
+                    Analyze on play
+                  </strong><span>{available && autoMood ? "On" : "Off"}</span>
+                </button>
+                <button
+                  class="effect"
+                  disabled={!available}
+                  aria-pressed={guard}
+                  onclick={() => {
+                    guard = !guard;
+                    scheduleMood();
+                  }}
+                >
+                  <Icon name="monitor" size={30} /><strong>
+                    GPU protection
+                  </strong><span>{guard ? "On" : "Off"}</span>
+                </button>
+                <button
+                  class="effect"
+                  aria-pressed={effectsOn}
+                  onclick={() => (effectsOn = !effectsOn)}
+                >
+                  <Icon name="atmosphere" size={30} /><strong>
+                    Emotion effects
+                  </strong><span>{effectsOn ? "On" : "Off"}</span>
+                </button>
+              </div>
+              <p class="hint">
+                {available
+                  ? "Music2Emo analyzes each new song locally. GPU protection defers automatic analysis at 70% NVIDIA usage."
+                  : "Local Music2Emo analyzer unavailable. You can still add tags manually."}
+                Effects use Dynamic atmosphere. Use Manage tags to sync emotions.
+                Personal tags stay local.
+              </p>
+            </div>
             {#if isTauri()}
               {#snippet control(
                 id: Part | "karaoke" | "miniKaraoke",
@@ -2208,7 +2487,7 @@
             {pixel}
             {media}
             {library}
-            {tags}
+            tags={searchTags}
             bind:query
             {choose}
             {selectedMode}

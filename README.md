@@ -32,6 +32,20 @@ In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**.
 - Both modes can update an unchanged file previously published and verified by this profile. Existing unrelated lyrics and outside edits are protected. Use **Change version** to correct a recording.
 - For virtual paths, Bridge 0.3.0 can locate a unique file by size and SHA-256 of the middle 64 KiB. This requires access to original audio downloads with range support. Only the size and hash go to the bridge. If there is no unique match, set the relative path in Lyrics Studio. While the server catches up, **Saved · awaiting Navidrome** means the bridge has saved the file. Oto retries the read five times over roughly 48 seconds without repeating the write, then checks again when the track loads. **Verified in Navidrome** means the returned lines and timing match.
 
+## Local emotions
+
+Open **Now Playing → Manage tags** or click a tag. Save personal tags and emotions per account. Added emotions take priority over predictions. Removed emotions remain hidden after re-analysis. Local tags participate in library search. **Save tags** keeps changes on this PC.
+
+Enable **Settings → Automatic publishing → Auto-sync emotion tags** to publish on playback, completed analysis and saved corrections. This is off by default. Additional file emotions require manual review unless explicitly removed. In **Manage tags**, click the top-right tick to recheck without writing. **Waiting for scan** means the file is saved. **Verified in Navidrome** means a fresh song lookup matched the Oto emotions.
+
+For optional per-song publishing, enable `OTO_ENABLE_EMOTIONS=true` in the Bridge 0.4.0 container and recreate it. In Manage tags choose **Sync emotions**, review the MP3 path and before/after lists, then **Save and sync**. This replaces the file’s Oto emotion tags, including clearing them when the new list is empty. The bridge backs up the MP3 first. Existing unrelated moods are preserved. Navidrome reads the new moods after scanning. Personal tags, scores and correction history stay local. Use supported ID3v2.4 MP3s and lowercase ASCII emotion names with digits or hyphens.
+
+The optional Windows worker expects a trusted Python environment under `%LOCALAPPDATA%\music.oto.desktop\Analyzer\env` and [Music2Emotion](https://github.com/AMAAI-Lab/Music2Emotion/tree/c5f7984f78d9928b841f25bd05a47377c12c58ca) under the adjacent `Music2Emotion` folder, with the [MERT-v1-95M](https://huggingface.co/m-a-p/MERT-v1-95M/tree/12af15fef9d0ac838c3f475bfbbf26d2060dd4f5) Transformers checkpoint and Python files in `mert95`. The worker runs Python code from these directories. Use only trusted dependencies. Models are not bundled.
+
+Under **Settings → Emotions**, Analyze on play starts after 3.2 seconds. The analyzer downloads the original recording from Navidrome (128 MiB limit), decodes a temporary WAV locally, then exits and caches the result. Automatic analysis runs once per song. GPU protection defers startup for 30 seconds when the NVIDIA utility reports at least 70% utilization. It does not pause an active job. Manual analysis bypasses this check.
+
+The authenticated controller status includes `emotion` (tags, personal, primary, energy, valence and suggested effect) and `atmosphere` (enabled, effect and RGB palette). The effect is none if Dynamic atmosphere or Emotion effects is disabled. Energy and valence are on a 1–9 scale or null before analysis.
+
 ## Desktop
 
 Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray to toggle three independent features. They start off and Oto remembers your choices on this PC.

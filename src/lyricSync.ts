@@ -25,7 +25,9 @@ export type SyncState =
   | "On Navidrome";
 export type Status = { state: SyncState; detail?: string };
 export type UploadKind = "discovered" | "edited";
-export type UploadOptions = Record<UploadKind, boolean>;
+export type UploadOptions = Record<UploadKind, boolean> & {
+  emotions?: boolean;
+};
 export type Proof = {
   path: string;
   version: string;

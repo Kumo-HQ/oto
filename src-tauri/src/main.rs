@@ -3,6 +3,7 @@ mod audio_name;
 mod bridge;
 mod controller;
 mod desktop;
+mod emotions;
 mod lyric_files;
 mod storage;
 use axum::{
@@ -409,10 +410,14 @@ fn main() {
             lyrics,
             lyric_files::search_lyrics,
             lyric_files::export_lrc,
+            emotions::emotion_available,
+            emotions::analyze_emotion,
             bridge::bridge_config,
             bridge::bridge_path,
             bridge::bridge_resolve,
             bridge::bridge_sync,
+            bridge::bridge_emotions,
+            bridge::navidrome_moods,
             bridge::bridge_undo,
             desktop::desktop_window,
             desktop::desktop_monitors,

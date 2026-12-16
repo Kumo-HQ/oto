@@ -11,6 +11,23 @@ pub struct Config {
     prefix: String,
 }
 
+#[tauri::command]
+pub async fn navidrome_moods(
+    state: tauri::State<'_, Server>,
+    id: String,
+) -> Result<Vec<String>, String> {
+    let s = session(&state)?;
+    let data = s.api("getSong", &[("id", &id)]).await?;
+    let song = &data["song"];
+    if song["id"].as_str() != Some(id.as_str()) {
+        return Err("Song lookup failed".into());
+    }
+    match song.get("moods") {
+        None | Some(Value::Null) => Ok(vec![]),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|_| "Invalid moods".into()),
+    }
+}
+
 fn session(state: &Server) -> Result<Arc<Session>, String> {
     state
         .current
@@ -54,6 +71,20 @@ fn bridge_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 async fn request(c: &Config, payload: Option<Value>) -> Result<Value, String> {
+    send(c, payload, false).await
+}
+
+fn emotion_conflict(body: &str) -> String {
+    match body.trim() {
+        "Use a writable single-link song owned by the bridge UID and GID" =>
+            "MP3 permissions conflict. The file must have one hard link, writable mode bits and the same owner and group as the bridge's replacement file.",
+        "Song or backup changed. Preview again" =>
+            "Song or backup verification failed. Preview the current version again. If it repeats, check the bridge backup.",
+        _ => "The bridge rejected the edit (HTTP 409). Check its logs before retrying.",
+    }.into()
+}
+
+async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Value, String> {
     let url = bridge_url(&c.url)?;
     let builder = Client::builder();
     // Plain HTTP is only for direct connections to trusted local destinations.
@@ -70,6 +101,7 @@ async fn request(c: &Config, payload: Option<Value>) -> Result<Value, String> {
     let base = url.as_str().trim_end_matches('/');
     let req = match payload {
         None => client.get(format!("{base}/health")),
+        Some(body) if emotions => client.post(format!("{base}/v1/emotions")).json(&body),
         Some(body) if body.get("sha256").is_some() => {
             client.post(format!("{base}/v1/resolve")).json(&body)
         }
@@ -83,6 +115,14 @@ async fn request(c: &Config, payload: Option<Value>) -> Result<Value, String> {
             .json()
             .await
             .map_err(|_| "Unexpected bridge response.".into()),
+        404 if emotions => Err("Install Oto Bridge 0.4.0 or later.".into()),
+        403 if emotions => {
+            Err("Enable OTO_ENABLE_EMOTIONS=true in the bridge container and recreate it.".into())
+        }
+        409 if emotions => Err(emotion_conflict(&response.text().await.unwrap_or_default())),
+        400 | 422 if emotions => {
+            Err("Use a supported ID3v2.4 MP3 up to 128 MiB with simple emotion names.".into())
+        }
         404 => Err("Update Oto Bridge to 0.3.0 for automatic file matching.".into()),
         401 | 403 => Err("Bridge key rejected.".into()),
         409 => Err("File changed or unsupported. Preview again before saving.".into()),
@@ -203,6 +243,30 @@ pub async fn bridge_resolve(
 }
 
 #[tauri::command]
+pub async fn bridge_emotions(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+    path: String,
+    version: Option<String>,
+    emotions: Option<Vec<String>>,
+    target: String,
+) -> Result<Value, String> {
+    let s = session(&state)?;
+    let c = read(&entry(&app, &s)?)?;
+    if serde_json::to_string(&[&c.url, &c.prefix]).unwrap() != target
+        || version.is_some() != emotions.is_some()
+    {
+        return Err("Bridge configuration changed. Preview again.".into());
+    }
+    send(
+        &c,
+        Some(json!({"path":path,"version":version,"emotions":emotions})),
+        true,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn bridge_sync(
     app: tauri::AppHandle,
     state: tauri::State<'_, Server>,
@@ -257,6 +321,19 @@ pub async fn bridge_undo(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn distinguishes_emotion_conflicts() {
+        assert!(super::emotion_conflict(
+            "Use a writable single-link song owned by the bridge UID and GID"
+        )
+        .starts_with("MP3 permissions conflict"));
+        assert!(
+            super::emotion_conflict("Song or backup changed. Preview again")
+                .contains("verification failed")
+        );
+        assert!(!super::emotion_conflict("unexpected upstream output").contains("unexpected"));
+    }
+
     use super::*;
     #[test]
     fn accepts_private_addresses_and_https() {

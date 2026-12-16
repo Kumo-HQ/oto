@@ -950,10 +950,9 @@ select option { background: #291c29; color: #fff0de }
 .listenHead button {padding:5px 9px}
 .listenHead label {display:flex;align-items:center;gap:7px;cursor:pointer}
 .listenHead button[aria-expanded=true],.lyricColumn .listenHead svg {color:var(--gold)}
-.tagDrawer {overflow:auto;max-height:36%;font-size:14px}
-.tagDrawer p,.tagDrawer label {margin:4px 0}
-.lyricColumn {border-left:1px solid var(--line);padding-left:clamp(16px,2vw,34px)}
-.lyricColumn>.listenHead {border-bottom:1px solid var(--line)}
+.moodChips{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;max-height:56px;overflow:auto}
+.moodChips button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:16px;padding:3px 7px;color:var(--gold);background:#422838;border:1px solid #855261;border-radius:7px}
+.moodChips button:hover{border-color:var(--gold)}
 .emptyLyrics {margin:auto;text-align:center;color:var(--gold)}
 .emptyLyrics button {font-size:14px;gap:8px}
 .matches {overflow:auto;scrollbar-width:thin;padding-right:6px}

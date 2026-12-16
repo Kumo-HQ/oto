@@ -41,7 +41,7 @@ export class Profile {
           "autoLyrics",
           "uploadOptions",
         ].includes(name) ||
-        name.startsWith("lyrics:")
+        name.startsWith("emotion:") || name.startsWith("lyrics:")
       )
         legacy[name] = localStorage.getItem(k)!;
     }

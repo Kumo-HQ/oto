@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { fallback, songPhase, type Palette } from "./atmosphere";
+  import { paintMood } from "./moodArt";
+  export let effect = "none";
   export let palette: Palette;
   export let track: string;
   export let playing: boolean;
@@ -8,7 +10,7 @@
   let canvas: HTMLCanvasElement;
   let refresh = () => {};
   $: phase = songPhase(track);
-  $: refreshOnChange(refresh, palette, phase, playing);
+  $: refreshOnChange(refresh, palette, phase, playing, effect);
   function refreshOnChange(fn: () => void, ..._inputs: unknown[]) {
     fn();
   }
@@ -106,6 +108,7 @@
           ")";
         g.stroke();
       }
+      paintMood(g, effect, elapsed, energy);
       if (
         animate ||
         Math.abs(offset - phase) > 0.005 ||

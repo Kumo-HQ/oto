@@ -73,7 +73,12 @@ export function matchSongs(
       s.genre,
       ...(s.artists || []).map((a) => a.name),
       ...(s.genres || []).map((g) => g.name),
-      ...(s.moods || []),
+      ...(s.moods || []).filter(
+        (m) =>
+          !m.startsWith("oto-emotion:") ||
+          !Object.hasOwn(tags, s.id) ||
+          tags[s.id].includes(m.slice(12)),
+      ),
       ...(tags[s.id] || []),
     ]
       .join(" ")
