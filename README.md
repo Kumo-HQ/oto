@@ -1,16 +1,21 @@
 # Oto
 
-Oto is a Windows desktop player for Navidrome. Shuffle your entire library, follow lyrics as you listen, and let each song set the mood with animated pixel art. Try the built-in instrumental demo without a server.
+Oto is a Windows music player for Navidrome. Shuffle your entire library, sing along with timed lyrics, and let the artwork and mood of each song change the room. You can try the built-in *Midnight Rain* demo without a server.
 
-[Build on Windows](#build-on-windows) · [Connect to Navidrome](#connect-to-navidrome) · [Desktop overlays](#desktop)
+[Build on Windows](#build-on-windows) · [Connect to Navidrome](#connect-to-navidrome) · [Presets](#presets-and-oto-recommend) · [Atmospheres](#emotion-atmospheres) · [Desktop overlays](#desktop)
 
-![Now Playing with Auto-find enabled, a pixel-art CD and the current line highlighted under shooting stars](docs/now-playing.png)
+![Oto playing Midnight Rain with the Sakura Garden scene, spinning disc, queue and synced lyrics](docs/now-playing.png)
 
-- **[Automatic lyrics](#lyrics-in-now-playing)** checks saved lyrics and Navidrome first. Turn on Auto-find to search LRCLIB for missing lyrics as you play each song.
-- **[Lyrics Studio](#lyrics-studio)** lets you drag the whole timeline, adjust one line, or tap along to create timestamps from plain text.
-- **[Emotion tags](#local-emotions)** bring 14 animated scenes to the player, mini player and desktop overlays. Pick tags yourself or let Music2Emo suggest them on your PC.
+**Now Playing**, **Library** and **Presets** sit at the top of the sidebar. The two studios sit above **Settings** and open the current song. Press **Ctrl+B** to collapse the sidebar or **Ctrl+K** to search.
 
-*Screenshots use the Midnight Rain demo with sample connection, lyrics and emotion data.*
+| What you want to do | Where to start |
+| --- | --- |
+| Find lyrics while you listen | Turn on [Auto-find](#lyrics-in-now-playing) in Now Playing. |
+| Fix late lyrics or add timestamps by ear | Open [Lyrics Studio](#lyrics-studio). |
+| Remove a music video intro and keep lyrics in sync | Preview a trim in [Audio Studio](#audio-studio). |
+| Change the scene for a song | Open [Manage tags](#local-emotions) in Now Playing. |
+
+*Screenshots use the demo recording and sample library, connection, lyrics and emotion data.*
 
 ## Build on Windows
 
@@ -29,20 +34,59 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 
 **Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
 
-## Publish synced lyrics
+## Listening
 
-[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager. Enter a base URL such as `http://192.168.1.50:4534` using the server’s LAN IP and published port. Do not append `/health`. HTTP sends the key and lyrics unencrypted and is limited to private IPs and loopback. Use HTTPS outside a trusted LAN.
+- Open an album to play it in disc and track order. Hover over an album cover or focus it with the keyboard to reveal the disc.
+- Shuffle all matching songs across every page, or restrict playback to an artist or album.
+- Click the spinning CD to toggle rotation. While paused, click to rotate it a quarter turn. Pixelation is optional in Settings.
+- Click a synced lyric to seek or drag the lyrics and release at the desired timestamp.
+- Add personal tags in Now Playing and save searches as presets.
 
-In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**. Check the audio path relative to the shared folder, preview the LRC and confirm. Navidrome may supply a virtual path. If real paths are unavailable, enter the relative filename manually. The bridge backs up existing lyrics, and Oto reads the server's synced lyrics back for verification. Publishing is manual by default. Under **Settings → Oto Bridge → Automatic publishing**, enable either option after testing your connection.
+## Presets and Oto Recommend
 
-- **Auto-upload discovered lyrics** publishes the timed match you see during playback, including previous local matches and versions you select. Artist and duration help rank results but never require approval. Enable Auto-find separately to search for missing lyrics.
-- **Auto-upload edited lyrics** publishes saved timing changes and completed timelines. Saved local lyrics are checked again on playback, one song at a time. Rejected songs and untimed text are skipped.
-- Both modes can update an unchanged file previously published and verified by this profile. Existing unrelated lyrics and outside edits are protected. Use **Change version** to correct a recording.
-- For virtual paths, Bridge 0.3.0 can locate a unique file by size and SHA-256 of the middle 64 KiB. This requires access to original audio downloads with range support. Only the size and hash go to the bridge. If there is no unique match, set the relative path in Lyrics Studio. While the server catches up, **Saved · awaiting Navidrome** means the bridge has saved the file. Oto retries the read five times over roughly 48 seconds without repeating the write, then checks again when the track loads. **Verified in Navidrome** means the returned lines and timing match.
+In **Presets**, combine individual songs and albums, then narrow the selection by search words, tags, moods or genres. Leave the collection empty to search the whole library. Choose a shuffle mode for each preset. Oto evaluates membership again when launching a mix. The current queue stays intact when you edit a preset.
+
+![Two saved presets and three suggested mixes with tag descriptions, song counts and playback controls](docs/presets.png)
+
+Turn on **Oto Recommend** in Settings or choose **Enable weekly suggestions** in Presets. Oto suggests up to four mixes from your tags and local listening history. Names and rules are stored per profile. Suggestions refresh each Monday, when you click **Refresh**, or when the library size changes by at least 20% and at least 10 tracks. Dismissals last until Monday.
+
+Click a suggestion to see why it was picked and preview up to five songs. Choose **Play** to shuffle it, **+ Save** to keep it, or expand the row for **Customize** and **Dismiss**. Saved copies keep their own dynamic rules. No additional model or online recommendation service is required.
+
+## Shuffle
+
+Choose a default in **Settings > Playback**. Click **Shuffle all** to include every matching track across all pages once per cycle. Right-click the player's shuffle button to change the current queue only. A saved search preset can use its own mode or follow the default.
+
+| Mode | Play order |
+| --- | --- |
+| Balanced | Spaces artists where possible. Within an artist it spaces albums. Within one album it shuffles freely. |
+| True Random | Gives each track an equal chance at each position. |
+| Discovery | Starts with unheard tracks, then plays the least recently heard first. |
+| Album Shuffle | Randomizes releases and preserves disc and track order within each release. |
+| Smart Shuffle | Combines spacing with a preference for tracks outside the recent listening window. |
+
+Adjust the spacing, recent listening window and whether to generate a new order on repeat in Playback. Spacing relaxes when there are too few choices. No selection is capped.
+
+## Emotion atmospheres
+
+**Dynamic atmosphere** draws colors from the current artwork. Turn on **Emotion effects** in Settings too, then open **Now Playing → Manage tags** and add an emotion. Try `sakura` for drifting blossoms over Mount Fuji or `retro` for a neon highway. The first recognized tag selects the scene. You can pick tags by hand without installing an analyzer.
+
+![Six scenes rendered by Oto, each labeled with the tag that activates it](docs/atmospheres.png)
+
+Oto has 14 effects. Here are tags you can use to try each one.
+
+| Scene | Example tag | Scene | Example tag |
+| --- | --- | --- | --- |
+| Sakura Garden | `sakura` | Drifting petals | `spring` |
+| Northern lights | `calm` | Shooting stars | `space` |
+| Neon highway | `retro` | Stage lights | `party` |
+| Mountain peaks | `adventure` | Ocean tides | `relaxing` |
+| Snowflakes | `winter` | Rain | `sad` |
+| Hearts | `love` | Bats | `horror` |
+| Sparks | `energetic` | Stars | `dreamy` |
+
+The mini player and desktop lyrics follow the song's effect. The standalone desktop waveform stays clear of particles so you can see the audio levels.
 
 ## Local emotions
-
-Open **Now Playing → Manage tags** or click a tag. Try `sakura` for falling blossoms over Mount Fuji, `retro` for a neon highway, or `dream` for the northern lights. Turn on **Dynamic atmosphere** and **Emotion effects** in Settings to see the scene.
 
 ![Manage tags showing sample energy and positivity scores, editable emotions and Sakura Garden behind the dialog](docs/emotion-tags.png)
 
@@ -50,7 +94,9 @@ Music2Emo can suggest emotions and estimate energy and positivity as you listen.
 
 Enable **Settings → Automatic publishing → Auto-sync emotion tags** to publish on playback, completed analysis and saved corrections. This is off by default. Additional file emotions require manual review unless explicitly removed. In **Manage tags**, click the top-right tick to recheck without writing. **Waiting for scan** means the file is saved. **Verified in Navidrome** means a fresh song lookup matched the Oto emotions.
 
-For optional per-song publishing, enable `OTO_ENABLE_EMOTIONS=true` in the Bridge 0.4.0 container and recreate it. In Manage tags choose **Sync emotions**, review the MP3 path and before/after lists, then **Save and sync**. This replaces the file’s Oto emotion tags, including clearing them when the new list is empty. The bridge backs up the MP3 first. Existing unrelated moods are preserved. Navidrome reads the new moods after scanning. Personal tags, scores and correction history stay local. Use supported ID3v2.4 MP3s and lowercase ASCII emotion names with digits or hyphens.
+For optional per-song publishing, enable `OTO_ENABLE_EMOTIONS=true` in Oto Bridge 0.4.0 or later and recreate it. In Manage tags choose **Sync emotions**, review the MP3 path and before/after lists, then **Save and sync**. This replaces the file’s Oto emotion tags, including clearing them when the new list is empty. The bridge backs up the MP3 first. Existing unrelated moods are preserved. Navidrome reads the new moods after scanning. Personal tags, scores and correction history stay local. Use supported ID3v2.4 MP3s and lowercase ASCII emotion names with digits or hyphens.
+
+### Install the optional analyzer
 
 On Windows x64, choose **Settings → Emotions → Download analyzer**. Allow 5 GB free and keep Oto open. This installs a private CPU runtime under the app data folder in `AnalyzerSetup`, using uv, Python, PyPI and PyTorch libraries, GitHub and Hugging Face. Oto verifies the setup tool and model files against pinned SHA-256 hashes before use. If interrupted, retry from Settings. Existing installations are retained. Analysis runs locally.
 
@@ -73,35 +119,6 @@ Use **Settings → Mini player** and **Settings → Desktop overlays** or right-
 In **Settings → Desktop overlays**, enable lyrics and waveform separately and choose a display for each. Select **Edit layout** to drag each overlay or resize it from the lower-right corner. **Lock** on either overlay saves both positions and allows clicks through to the apps underneath. You can also toggle editing from the tray. Oto starts with the layout locked. **Reset layout** restores the default sizes and positions on the selected displays. Desktop lyrics and the mini player scroll through three lines. Enable **Karaoke highlight** to sweep across each line between timestamps. This estimates progress within a line. In **Settings → Mini player**, select Default, Compact, Karaoke or Visualizer, then toggle artwork, lyrics, waveform, controls and progress individually. The window adjusts its height automatically. You can also hide the lyrics area for tracks without synced lyrics. **Mini player** and **Desktop overlays** each have independent karaoke and waveform settings. Choose Mirror, Skyline, Pixels or Ribbon, select a color palette and adjust sync strength from 25% to 250% to control visual sensitivity without changing volume.
 
 Closing Oto's main window leaves these views running. Choose **Quit Oto** in the tray to exit completely.
-
-## Shuffle
-
-Choose a default in **Settings > Playback**. Click **Shuffle all** to include every matching track across all pages once per cycle. Right-click the player's shuffle button to change the current queue only. A saved search preset can use its own mode or follow the default.
-
-| Mode | Play order |
-| --- | --- |
-| Balanced | Spaces artists where possible. Within an artist it spaces albums. Within one album it shuffles freely. |
-| True Random | Gives each track an equal chance at each position. |
-| Discovery | Starts with unheard tracks, then plays the least recently heard first. |
-| Album Shuffle | Randomizes releases and preserves disc and track order within each release. |
-| Smart Shuffle | Combines spacing with a preference for tracks outside the recent listening window. |
-
-Adjust the spacing, recent listening window and whether to generate a new order on repeat in Playback. Spacing relaxes when there are too few choices. No selection is capped.
-
-## Local data
-
-Oto stores metadata, tags, presets, lyric edits, playback settings, queue order, position and listening history in %LOCALAPPDATA%\music.oto.desktop\oto.sqlite3, separated by server and username. These records survive sign-out. Existing WebView data is imported on first use and retained as a backup. Credentials stay separate in Windows Credential Manager.
-
-Listening history stays on this PC. Discovery and Smart Shuffle count a track after 30 seconds of playback or half its duration, whichever comes first. Seeking forward does not add listening time. The database records elapsed playback and how a listen ended so future statistics can distinguish skips from completed tracks.
-
-## Listening
-
-- Press **Ctrl+K** to search or **Ctrl+B** to collapse the sidebar.
-- Open an album to play it in disc and track order. Hover over a CD or focus it with the keyboard to turn it slightly.
-- Shuffle all matching songs across every page, or restrict playback to an artist or album.
-- Click the spinning CD to toggle rotation. While paused, click to rotate it a quarter turn. Pixelation is optional in Settings.
-- Click a synced lyric to seek or drag the lyrics and release at the desired timestamp.
-- Add personal tags in Now Playing and save searches as presets.
 
 ## Lyrics in Now Playing
 
@@ -136,17 +153,46 @@ Choose **Save timing** before leaving the page or changing songs. Oto keeps the 
 
 Press **Space** or click **Mark line** as you hear the first word of each highlighted line. Each mark closes the previous block. Oto saves your progress locally. If you miss a cue, **Undo** removes the last mark and rewinds to two seconds before it. After the final line, choose **Save timeline**. You can now fine-tune individual transitions in the editor.
 
-## Development
+## Audio Studio
 
-The Rust backend handles authentication and library discovery. It relays media through a loopback port with a random per-session URL. The Svelte interface uses WebView2 for audio playback and visualization.
+Trim an intro or outro from the current MP3 and keep the same filename in Navidrome. You can preview the edit in Oto before connecting a bridge.
 
-```powershell
-npm run check
-npm test
-npm run tauri dev
-```
+![Audio Studio keeping 3 to 19 seconds of Midnight Rain and showing four shifted lyric timestamps](docs/audio-studio.png)
 
-The demo includes generated cover art, locally synthesized audio, and illustrative lyrics.
+### Preview the cut
+
+1. Drag the gold boundaries around the part to keep. You can also play the song and click **Set here** at each boundary, then adjust in 0.1-second steps.
+2. Choose **Preview selection** to hear the kept audio or **Last 5s** to check the ending. The waveform fills as you listen. MP3 cuts snap to audio frames.
+3. Check the lyric lane and timestamp list. In the example above, keeping **00:03 to 00:19** produces a 16-second clip. The first retained line moves from **00:04 to 00:01**. Lines starting before the selection or at or beyond its end are removed.
+
+### Publish and restore
+
+Publishing requires [Oto Bridge v0.5.0 or later](https://github.com/Kumo-HQ/oto-bridge#readme), Navidrome download access and a writable backup folder outside the music library. Set `OTO_ENABLE_AUDIO=true` in the bridge container and recreate it. Connect the bridge in **Settings → Oto Bridge**.
+
+1. Select **Check recording and backup**. Oto looks for a unique MP3 match. Verify the relative path and review the lyric timestamps again.
+2. Choose **Review trim**, then **Back up and replace**. The bridge backs up the original MP3 and any matching `.lrc` file before replacing them. Allow Navidrome to rescan so other listeners see the new duration and lyrics.
+3. To undo a trim, check the recording again and choose **Restore previous**. If the trim created a new sidecar, restoring removes it.
+
+**Before editing a shared library**, try a copy first. The bridge supports standard MP3s up to 128 MiB and simple UTF-8 LRC timestamps such as `[00:04.00]`. An existing same-name `.lrc` takes priority over local lyrics. If absent, Oto supplies its synced lyrics when available. Plain text has no timestamps to shift. Embedded lyrics and some ID3 variants are unsupported.
+
+One-click restore requires the exact edited audio and lyric version. Later tag or lyric changes can require manual recovery. Keep the backup folder and its JSON manifests.
+
+## Publish synced lyrics
+
+[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager. Enter a base URL such as `http://192.168.1.50:4534` using the server’s LAN IP and published port. Do not append `/health`. HTTP sends the key and lyrics unencrypted and is limited to private IPs and loopback. Use HTTPS outside a trusted LAN.
+
+In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**. Check the audio path relative to the shared folder, preview the LRC and confirm. Navidrome may supply a virtual path. If real paths are unavailable, enter the relative filename manually. The bridge backs up existing lyrics, and Oto reads the server's synced lyrics back for verification. Publishing is manual by default. Under **Settings → Oto Bridge → Automatic publishing**, enable either option after testing your connection.
+
+- **Auto-upload discovered lyrics** publishes the timed match you see during playback, including previous local matches and versions you select. Artist and duration help rank results but never require approval. Enable Auto-find separately to search for missing lyrics.
+- **Auto-upload edited lyrics** publishes saved timing changes and completed timelines. Saved local lyrics are checked again on playback, one song at a time. Rejected songs and untimed text are skipped.
+- Both modes can update an unchanged file previously published and verified by this profile. Existing unrelated lyrics and outside edits are protected. Use **Change version** to correct a recording.
+- For virtual paths, Bridge 0.3.0 can locate a unique file by size and SHA-256 of the middle 64 KiB. This requires access to original audio downloads with range support. Only the size and hash go to the bridge. If there is no unique match, set the relative path in Lyrics Studio. While the server catches up, **Saved · awaiting Navidrome** means the bridge has saved the file. Oto retries the read five times over roughly 48 seconds without repeating the write, then checks again when the track loads. **Verified in Navidrome** means the returned lines and timing match.
+
+## Local data
+
+Oto stores metadata, tags, presets, lyric edits, playback settings, queue order, position and listening history in %LOCALAPPDATA%\music.oto.desktop\oto.sqlite3, separated by server and username. These records survive sign-out. Existing WebView data is imported on first use and retained as a backup. Credentials stay separate in Windows Credential Manager.
+
+Listening history stays on this PC. Discovery and Smart Shuffle count a track after 30 seconds of playback or half its duration, whichever comes first. Seeking forward does not add listening time. The database records elapsed playback and how a listen ended so future statistics can distinguish skips from completed tracks.
 
 ## Local playback controls
 
@@ -158,9 +204,7 @@ To create Windows shortcuts for launchers such as Kuma, run `./New-Controls.ps1 
 
 ### Presets for local agents
 
-In **Presets**, combine individual songs and albums, then narrow the selection by search words, tags, moods or genres. Leave the collection empty to search the whole library. Choose a shuffle mode for each preset. Oto evaluates membership again when launching a mix. The current queue stays intact when you edit a preset.
-
-**Oto Recommend** is optional and off by default. It suggests up to four mixes from your tags and local listening history. Names and rules are stored per profile. Suggestions refresh on Monday, on manual refresh or when the library size changes by at least 20% and 10 tracks. Dismissals last until Monday. Select a name to preview, customize or dismiss it. Saved copies keep their own dynamic rules. No additional model or online recommendation service is required.
+See [Presets and Oto Recommend](#presets-and-oto-recommend) for mix rules and refresh timing.
 
 While Oto is running, read the current port and token from `%LOCALAPPDATA%\music.oto.desktop\controller.json`. Keep the token private. Send JSON via POST to `http://127.0.0.1:<port>/controller` with the `x-oto-key` header set to the token. Browser origins are rejected.
 
@@ -170,10 +214,14 @@ While Oto is running, read the current port and token from `%LOCALAPPDATA%\music
 
 These controls provide discovery and playback. Changes to saved rules and recommendation preferences stay in the Oto editor.
 
-## Audio Studio
+## Development
 
-Open the current track in **Audio Studio**. Drag the selection edges, press **Set here** during playback or use the 0.1-second adjustments. Preview the selection or its last five seconds. The waveform fills as the song plays. The lyric lane shows which line starts remain and the list shows their new times.
+The Rust backend handles authentication and library discovery. It relays media through a loopback port with a random per-session URL. The Svelte interface uses WebView2 for audio playback and visualization.
 
-To publish, use a bridge build with audio editing enabled (`OTO_ENABLE_AUDIO=true`) and a writable backup mount outside the library. Select **Check recording and backup**. Oto checks for a unique original MP3 using Navidrome download access. Confirm the relative path, check the server lyrics, then choose **Review trim → Back up and replace**. The existing simple synced LRC takes priority. If absent, Oto sends its timed lyrics when available. Plain text cannot be shifted. MP3 frame boundaries can introduce a small timing difference.
+```powershell
+npm run check
+npm test
+npm run tauri dev
+```
 
-After Navidrome rescans, check the recording again and choose **Restore previous** to undo a trim. This requires the exact edited MP3 and lyric version. Later metadata or lyric edits can require manual recovery from the backup folder. See the Oto Bridge README for limitations.
+The demo includes generated cover art, locally synthesized audio, and illustrative lyrics.
