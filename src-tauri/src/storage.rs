@@ -136,6 +136,22 @@ pub fn save_local(
     access(&app, |db| write(db, &profile, changes, listen))
 }
 
+fn history(db: &Connection, profile: &str) -> rusqlite::Result<Vec<(String, i64, i64, bool)>> {
+    let mut stmt = db.prepare("SELECT song, started, listened_ms, qualified FROM play_history WHERE profile=?1 AND listened_ms>0")?;
+    let rows = stmt.query_map([profile], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    rows.collect()
+}
+
+#[tauri::command]
+pub async fn listening_history(
+    app: tauri::AppHandle,
+    profile: String,
+) -> Result<Vec<(String, i64, i64, bool)>, String> {
+    access(&app, |db| history(db, &profile))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +181,11 @@ mod tests {
             )
             .unwrap();
             let state = read(&mut db, "a", legacy.clone()).unwrap();
+            assert_eq!(
+                history(&db, "a").unwrap(),
+                vec![("x".into(), 123, ms, done)]
+            );
+            assert!(history(&db, "b").unwrap().is_empty());
             assert_eq!(state["documents"]["tags"], "new");
             assert_eq!(state["recent"]["x"].as_i64(), done.then_some(123));
         }

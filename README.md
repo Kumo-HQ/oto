@@ -6,7 +6,7 @@ Oto is a Windows music player for Navidrome. Shuffle your entire library, sing a
 
 ![Oto playing Midnight Rain with the Sakura Garden scene, spinning disc, queue and synced lyrics](docs/now-playing.png)
 
-**Now Playing**, **Library** and **Presets** sit at the top of the sidebar. The two studios sit above **Settings** and open the current song. Press **Ctrl+B** to collapse the sidebar or **Ctrl+K** to search.
+**Now Playing**, **Library**, **Presets** and **Insights** sit at the top of the sidebar. **Tag Manager** and the two studios sit above **Settings**. Both studios open the current song. Press **Ctrl+B** to collapse the sidebar or **Ctrl+K** to search.
 
 | What you want to do | Where to start |
 | --- | --- |
@@ -41,6 +41,20 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 - Click the spinning CD to toggle rotation. While paused, click to rotate it a quarter turn. Pixelation is optional in Settings.
 - Click a synced lyric to seek or drag the lyrics and release at the desired timestamp.
 - Add personal tags in Now Playing and save searches as presets.
+
+## Listening insights
+
+Open **Insights** to see the last 7, 30 or 365 calendar days or all recorded history for this profile. Refresh to include the current session. The line chart shows daily or monthly listening time. Switch the donut between primary emotion and artist to see how you spent that time. History is local to Oto on this PC and excludes other Navidrome clients. The activity grid shows up to one year. Hover over a day for its listening time. Oto groups a listen by the day it started on this PC.
+
+Time includes short visits. Play counts and library coverage require 30 seconds or half a track, whichever comes first. Rankings use elapsed listening time and the current library metadata, including the current primary emotion. Songs removed from the library still contribute to total time and play counts. The two shuffle buttons always use your full Oto history, even when a shorter date range is selected.
+
+## Tag Manager
+
+Search the library by artist, album or title, select individual songs across pages or choose **Select all matches**, then add or remove a personal tag. **Untagged** finds songs without personal tags. Changing the search or filter clears the selection.
+
+To fix a typo, choose the misspelled tag and enter its replacement. Choosing an existing tag merges the two. Check the affected track count and confirm. The old spelling becomes an alias for future assignments and preset include/exclude filters. Forgetting an alias keeps existing corrections. **Undo** reverts the last change while the manager is open.
+
+Personal tags are stored per profile on this PC. Bulk edits leave audio files, Navidrome metadata and emotion analysis untouched. Use **Manage tags** in Now Playing for per-track emotion corrections.
 
 ## Presets and Oto Recommend
 
@@ -165,6 +179,14 @@ Trim an intro or outro from the current MP3 and keep the same filename in Navidr
 2. Choose **Preview selection** to hear the kept audio or **Last 5s** to check the ending. The waveform fills as you listen. MP3 cuts snap to audio frames.
 3. Check the lyric lane and timestamp list. In the example above, keeping **00:03 to 00:19** produces a 16-second clip. The first retained line moves from **00:04 to 00:01**. Lines starting before the selection or at or beyond its end are removed.
 
+### Library requests for local agents
+
+Use the authenticated controller above. Send {"action":"searchLibrary","kind":"artist","query":"Kai"} to search the loaded profile. Kinds include auto, artist, album, song, lyrics, mood and library. The library kind needs no query. An optional artist narrows a song or album. Oto returns up to ten ranked matches with IDs and counts. Lyrics are searched locally in saved text and are omitted from the search response.
+
+To start a match, resend the search fields with action playSelection and the exact returned id. Oto resolves again before replacing the queue. Albums default to disc and track order. Artists and moods shuffle their matches. A song or lyric match starts first, followed by the shuffled library. Override mode with ordered, shuffle or only (single song). Check status for the returned revision, playback progress and shuffle state.
+
+Use action next or previous for navigation. For action queueControl, pass control replay, repeatOne, repeatAll, repeatOff, shuffleOn or shuffleOff. A replay starts the current track again. RepeatOne loops it until disabled or another selection starts.
+
 ### Publish and restore
 
 Publishing requires [Oto Bridge v0.5.0 or later](https://github.com/Kumo-HQ/oto-bridge#readme), Navidrome download access and a writable backup folder outside the music library. Set `OTO_ENABLE_AUDIO=true` in the bridge container and recreate it. Connect the bridge in **Settings → Oto Bridge**.
@@ -225,3 +247,12 @@ npm run tauri dev
 ```
 
 The demo includes generated cover art, locally synthesized audio, and illustrative lyrics.
+
+## Roadmap
+
+Next priorities after Insights and Tag Manager
+
+1. Expand lyric provider coverage for Cantonese and Japanese recordings. Compare match quality, timestamps and provider permissions before enabling additional sources.
+2. Suggest song languages with confidence indicators. Give manual choices priority and leave uncertain recordings unclassified, especially when written lyrics alone cannot distinguish Cantonese from Mandarin.
+
+A later experiment will compare hummed melodies against a small local music index. Humming search is not available yet.

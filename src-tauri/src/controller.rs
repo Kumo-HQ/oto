@@ -12,6 +12,45 @@ pub fn publish_presets(state: tauri::State<Presets>, items: Vec<Value>) {
     *state.0.lock().unwrap() = items;
 }
 
+// Resolve against the current UI profile. No library or lyric cache in the relay.
+#[derive(Default)]
+pub struct LibraryRequests(Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<Value>>>);
+
+#[tauri::command]
+pub fn library_reply(state: tauri::State<LibraryRequests>, ticket: String, result: Value) {
+    if let Some(reply) = state.0.lock().unwrap().remove(&ticket) {
+        let _ = reply.send(result);
+    }
+}
+
+async fn library_request(app: &tauri::AppHandle, body: Value) -> Result<Json<Value>, StatusCode> {
+    if body.to_string().len() > 4096 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let state = app.state::<LibraryRequests>();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let ticket = Uuid::new_v4().simple().to_string();
+    let deadline = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64 + 3000;
+    let command = format!("library:{}", json!({"ticket":ticket,"body":body,"deadline":deadline}));
+    {
+        let mut requests = state.0.lock().unwrap();
+        requests.retain(|_, sender| !sender.is_closed());
+        if requests.len() >= 8 {return Err(StatusCode::TOO_MANY_REQUESTS);}
+        requests.insert(ticket.clone(), tx);
+    }
+    app.state::<Transport>().0.lock().unwrap().push(command.clone());
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval("window.dispatchEvent(new Event('oto-control'))");
+    }
+    let response = tokio::time::timeout(Duration::from_secs(3), rx).await;
+    state.0.lock().unwrap().remove(&ticket);
+    app.state::<Transport>().0.lock().unwrap().retain(|item| item != &command);
+    match response {
+        Ok(Ok(value)) => Ok(Json(value)),
+        _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 fn search(items: &[Value], query: &str) -> Vec<Value> {
     let q = query.trim().to_lowercase();
     items
@@ -63,6 +102,9 @@ pub fn routes(app: tauri::AppHandle, port: u16) -> Router {
                 }
                 match body["action"].as_str() {
                     Some("status") => (),
+                    Some("searchLibrary" | "playSelection" | "queueControl") => {
+                        return library_request(&app, body).await;
+                    }
                     Some("presets") => {
                         let state = app.state::<Presets>();
                         let items = state.0.lock().unwrap();

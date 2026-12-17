@@ -365,6 +365,23 @@
   let tags: Record<string, string[]> = {},
     presets: Record<string, string> = {},
     preset = "";
+  import Insights from "./Insights.svelte";
+  import TagManager from "./TagManager.svelte";
+  import {
+    cleanTags,
+    resolveFilter,
+    type Tags,
+    type Aliases,
+  } from "./personalTags";
+  let tagAliases: Aliases = {};
+  function savePersonal(next: Tags, aliases: Aliases) {
+    tags = next;
+    tagAliases = aliases;
+    profile?.save({
+      tags: JSON.stringify(tags),
+      tagAliases: JSON.stringify(tagAliases),
+    });
+  }
   import TagDialog from "./TagDialog.svelte";
   import { moodInfo, type Analysis, type Mood } from "./emotions";
   import { Channel } from "@tauri-apps/api/core";
@@ -398,7 +415,9 @@
   let working = "",
     moodMessage = "",
     attemptMood = -1,
+    queuedMood = -1,
     moodTimer = 0;
+  $: waitingMood = available && autoMood && media && !moods[song.id]?.analysis && (queuedMood === revision || (playing && attemptMood !== revision));
   $: localStorage.otoMood = autoMood ? "on" : "off";
   $: localStorage.otoGuard = guard ? "on" : "off";
   $: localStorage.otoEffects = effectsOn ? "on" : "off";
@@ -507,17 +526,25 @@
     profile?.save({ ["emotion:" + id]: JSON.stringify(m) });
   }
   function scheduleMood(delay = 3200) {
-    clearTimeout(moodTimer);
-    if (
-      available &&
-      autoMood &&
-      media &&
-      playing &&
-      !working &&
-      !moods[song.id]?.analysis &&
-      attemptMood !== revision
-    )
-      moodTimer = window.setTimeout(() => analyzeMood(false), delay);
+    if (!available || !autoMood || !media || moods[song.id]?.analysis) {
+      clearTimeout(moodTimer);
+      moodTimer = 0;
+      queuedMood = -1;
+      return;
+    }
+    if (attemptMood === revision) return;
+    if (queuedMood === revision) {
+      if (!working) void analyzeMood(false);
+      return;
+    }
+    if (!playing || moodTimer) return;
+    const version = revision;
+    moodTimer = window.setTimeout(() => {
+      moodTimer = 0;
+      if (version !== revision || !playing) return;
+      queuedMood = version;
+      scheduleMood();
+    }, delay);
   }
   async function analyzeMood(manual: boolean) {
     if (
@@ -525,10 +552,12 @@
       !media ||
       !available ||
       !profile ||
-      (!manual && (!autoMood || !playing || moods[song.id]?.analysis))
+      (!manual && (!autoMood || queuedMood !== revision || moods[song.id]?.analysis))
     )
       return;
     clearTimeout(moodTimer);
+    moodTimer = 0;
+    queuedMood = -1;
     const id = song.id,
       owner = profile,
       version = revision;
@@ -720,7 +749,7 @@
               library,
               "",
               searchTags,
-              item.rules,
+              resolveFilter(item.rules, tagAliases),
               profile?.recent,
               Date.now(),
             ),
@@ -736,7 +765,7 @@
         library,
         q,
         searchTags,
-        rules[name],
+        resolveFilter(rules[name], tagAliases),
         profile?.recent,
         Date.now(),
       ),
@@ -762,6 +791,74 @@
         count: tracks.length,
       })),
     }).catch(console.warn);
+  import {
+    searchLibrary as lookupMusic,
+    selection,
+    type Request as LibraryRequest,
+  } from "./libraryControl";
+  let repeatOne = false;
+  function libraryCommand(req: LibraryRequest) {
+    if (busy || !profile || !media) return { error: "Library unavailable" };
+    if (req.action === "queueControl") {
+      switch (req.control) {
+        case "replay":
+          load(pos, true);
+          break;
+        case "repeatOne":
+          repeatOne = true;
+          if (audio.paused) void play();
+          break;
+        case "repeatAll":
+          repeatOne = false;
+          repeat = true;
+          break;
+        case "repeatOff":
+          repeatOne = repeat = false;
+          break;
+        case "shuffleOn":
+          if (!shuffled) flip("True Random");
+          break;
+        case "shuffleOff":
+          if (shuffled) flip();
+          break;
+        default:
+          return { error: "Unknown queue control" };
+      }
+      checkpoint();
+      publish();
+      return { ok: true, revision, repeatOne, repeat, shuffled };
+    }
+    const matches = lookupMusic(req, library, searchTags, (t) =>
+      profile?.docs["lyrics:rejected:" + t.id] === "true"
+        ? ""
+        : profile?.docs["lyrics:" + t.id] || "",
+    );
+    if (req.action === "searchLibrary")
+      return {
+        matches: matches.map(({ tracks, ...info }) => ({
+          ...info,
+          count: tracks.length,
+        })),
+      };
+    const choice = matches.find((m) => m.id === req.id);
+    if (!choice || !choice.tracks.length) return { error: "Selection changed" };
+    const result = selection(choice, library, req.mode);
+    original = result.original;
+    queue = result.queue;
+    context =
+      choice.kind === "artist"
+        ? "Artists"
+        : choice.kind === "album"
+          ? "Albums"
+          : "Songs";
+    shuffled = result.random;
+    queueMode = "True Random";
+    repeatOne = false;
+    if (req.mode === "only") repeat = false;
+    go("Now Playing");
+    load(result.index, true);
+    return { queued: choice.id, revision, shuffled, count: queue.length };
+  }
   function playMix(id: string) {
     const item = catalog.find((x) => x.id === id);
     if (item?.tracks.length && !busy)
@@ -804,14 +901,21 @@
         library,
         presets[activePreset],
         searchTags,
-        rules[activePreset],
+        resolveFilter(rules[activePreset], tagAliases),
         profile?.recent,
         Date.now(),
       )
     : library;
   $: preview =
     page === "Presets"
-      ? mix(library, words, searchTags, draft, profile?.recent, Date.now())
+      ? mix(
+          library,
+          words,
+          searchTags,
+          resolveFilter(draft, tagAliases),
+          profile?.recent,
+          Date.now(),
+        )
       : [];
   $: labels =
     page === "Presets"
@@ -890,6 +994,7 @@
     automatic = next.read("autoLyrics") === true;
     prefs = preferences(next.read("playback") || {});
     tags = next.read("tags") || {};
+    tagAliases = next.read("tagAliases") || {};
     moods = Object.fromEntries(
       Object.keys(next.docs)
         .filter((k) => k.startsWith("emotion:"))
@@ -925,7 +1030,7 @@
     queueMode = prefs.mode;
     shuffled = false;
     savedQueue = undefined;
-    repeat = false;
+    repeatOne = repeat = false;
     audio.volume = volume = 0.55;
     recover();
   }
@@ -1109,6 +1214,18 @@
       while (pending) {
         pending = false;
         for (const action of await invoke<string[]>("take_controls")) {
+          if (action.startsWith("library:")) {
+            const { ticket, body, deadline } = JSON.parse(action.slice(8));
+            if (Date.now() > deadline) continue;
+            let result;
+            try {
+              result = libraryCommand(body);
+            } catch {
+              result = { error: "Library request failed" };
+            }
+            await invoke("library_reply", { ticket, result }).catch(() => {});
+            continue;
+          }
           if (retry && !media) continue;
           if (action.startsWith("preset:")) {
             playMix(action.slice(7));
@@ -1175,6 +1292,7 @@
     view: Context = "Songs",
     mode: Mode = selectedMode,
   ) {
+    repeatOne = false;
     original = list;
     context = view;
     queueMode = mode;
@@ -1260,6 +1378,8 @@
     audioNotice = "";
     song = queue[i];
     clearTimeout(moodTimer);
+    moodTimer = 0;
+    queuedMood = -1;
     moodMessage = "";
     levels = new Map();
     time = seconds;
@@ -1495,6 +1615,10 @@
       playing,
       volume: Math.round(volume * 100),
       time: Math.floor(time),
+      shuffled,
+      repeat,
+      repeatOne,
+      queueLength: queue.length,
       positionMs: Math.round(audio.currentTime * 1000),
       revision,
       cues: lyrics
@@ -1891,7 +2015,8 @@
     profile?.finish("completed");
     if (page === "Audio Studio" || (page === "Lyrics Studio" && marks.length))
       return;
-    step(1, true);
+    if (repeatOne) load(pos, true);
+    else step(1, true);
   }}
   onerror={() =>
     (error = "Audio unavailable. Check the stream or choose another song.")}
@@ -1909,7 +2034,7 @@
       check={() => syncMood("check")}
       save={(m, t, published) => {
         saveMood(song.id, m);
-        tags = { ...tags, [song.id]: t };
+        tags = { ...tags, [song.id]: cleanTags(t, tagAliases) };
         profile?.save({ tags: JSON.stringify(tags) });
         if (published) void syncMood("published");
         else {
@@ -1923,7 +2048,7 @@
         ? "Analyzing on this PC…"
         : working
           ? "Finishing the previous song…"
-          : moodMessage}
+          : moodMessage || (waitingMood ? "Waiting to analyze…" : "")}
       analyze={() => analyzeMood(true)}
     />{/key}
 {/if}
@@ -1949,7 +2074,7 @@
       <Icon name={p} size={22} /><span>{p}</span>
     </button>
   {/snippet}
-  {#each ["Now Playing", "Library", "Presets"] as p}
+  {#each ["Now Playing", "Library", "Presets", "Insights"] as p}
     {@render sidebarItem(p)}
   {/each}
   <div class="saved">
@@ -1975,6 +2100,7 @@
       />
     {/if}
   </div>
+  {@render sidebarItem("Tag Manager")}
   {@render sidebarItem("Lyrics Studio")}
   {@render sidebarItem("Audio Studio")}
   <hr class="studioDivider" />
@@ -2062,15 +2188,15 @@
                         {tag}
                       </button>
                     {/each}
-                    {#if working === song.id || moodMessage}<button
+                    {#if working === song.id || moodMessage || waitingMood}<button
                         onclick={() => (showTags = true)}
-                        title={moodMessage || "Analyzing on this PC"}
+                        title={moodMessage || (working && working !== song.id ? "Finishing the previous song" : "Analyzing on this PC")}
                       >
                         {working === song.id
                           ? "Analyzing…"
                           : moodMessage.startsWith("GPU busy")
                             ? "Waiting for GPU"
-                            : "Analysis unavailable"}
+                            : moodMessage ? "Analysis unavailable" : "Queued for analysis"}
                       </button>{/if}
                   </div>
                 </div>
@@ -2783,6 +2909,29 @@
               cassette to quit.
             </p>
           </div>
+        {:else if page === "Insights"}
+          {#if profile}{#key profile.scope}
+              <Insights
+                {profile}
+                {library}
+                emotions={Object.fromEntries(
+                  library.map((t) => [
+                    t.id,
+                    moodInfo(moods[t.id], t.moods).tags,
+                  ]),
+                )}
+                play={(tracks) => choose(tracks, 0, true)}
+              />
+            {/key}{/if}
+        {:else if page === "Tag Manager"}
+          {#if profile}{#key profile.scope}
+              <TagManager
+                {library}
+                {tags}
+                aliases={tagAliases}
+                save={savePersonal}
+              />
+            {/key}{/if}
         {:else if page === "Presets"}
           <div class="preferences mixes">
             {#if !buildingMix}
@@ -2837,7 +2986,12 @@
                         onclick={() => {
                           preset = editingMix = name;
                           words = q;
-                          draft = { ...(rules[name] || emptyRules) };
+                          draft = {
+                            ...resolveFilter(
+                              rules[name] || emptyRules,
+                              tagAliases,
+                            ),
+                          };
                           presetMode = Object.hasOwn(overrides, name)
                             ? overrides[name]
                             : "";
@@ -3230,14 +3384,15 @@
       <Icon name="next" size={18} />
     </button>
     <button
-      title="Repeat queue"
-      class:lit={repeat}
+      title={repeatOne ? "Repeat song" : "Repeat queue"}
+      class:lit={repeat || repeatOne}
       onclick={() => {
-        repeat = !repeat;
+        if (repeatOne) repeatOne = false;
+        else repeat = !repeat;
         checkpoint();
       }}
     >
-      <Icon name="repeat" />
+      <Icon name="repeat" />{#if repeatOne}1{/if}
     </button>
     <div class="volume">
       <Icon name="sound" size={18} /><input

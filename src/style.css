@@ -1074,3 +1074,14 @@ select option { background: #291c29; color: #fff0de }
  .mixes .tabs{flex-wrap:wrap}
 }
 .mixes :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+#sidebar .saved {scrollbar-width: thin; scrollbar-color:#90607566 transparent}
+#sidebar .saved > button {padding-block: 7px; font-size: 14px}
+@media (max-height: 825px) {
+  #sidebar { gap: 3px; padding-block: 8px; }
+  #sidebar .brand { height: 56px; padding-bottom: 6px; }
+  #sidebar > button { min-height: 36px; padding-block: 6px; }
+  #sidebar .saved { padding-top: 3px; }
+  #sidebar .saved > button {padding-block:4px}
+  #sidebar .studioDivider { margin-block: 4px; }
+}

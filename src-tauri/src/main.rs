@@ -343,6 +343,7 @@ fn main() {
             };
             app.manage(state.clone());
             app.manage(controller::Presets::default());
+            app.manage(controller::LibraryRequests::default());
             app.manage(controller::Snapshot::default());
             let controller = controller::routes(app.handle().clone(), state.port);
             tauri::async_runtime::spawn(async move {
@@ -427,7 +428,9 @@ fn main() {
             desktop::mini_action,
             desktop::mini_height,
             controller::publish_presets,
+            controller::library_reply,
             controller::publish_player,
+            storage::listening_history,
             storage::local_profile,
             storage::save_local,
             take_controls,

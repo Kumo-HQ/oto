@@ -35,6 +35,7 @@ export class Profile {
           "order",
           "resume",
           "tags",
+          "tagAliases",
           "presets",
           "presetRules",
           "recommend",
@@ -44,7 +45,8 @@ export class Profile {
           "autoLyrics",
           "uploadOptions",
         ].includes(name) ||
-        name.startsWith("emotion:") || name.startsWith("lyrics:")
+        name.startsWith("emotion:") ||
+        name.startsWith("lyrics:")
       )
         legacy[name] = localStorage.getItem(k)!;
     }
@@ -95,6 +97,14 @@ export class Profile {
       .catch(() =>
         this.warn("Oto could not save changes to its local database."),
       );
+  }
+  async history() {
+    if (!this.sql) return null;
+    if (this.listen) this.checkpoint({});
+    await this.flush();
+    return invoke<import("./insights").EventRow[]>("listening_history", {
+      profile: this.scope,
+    });
   }
   flush() {
     return this.writes;
