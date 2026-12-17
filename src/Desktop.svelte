@@ -111,7 +111,7 @@
         layout = d.miniLayout;
         showLyrics = layout.lyrics && (!d.miniAuto || d.hasLyrics);
       }
-      effect = d.effect || "none";
+      effect = wave ? "none" : d.effect || "none";
       title = d.title;
       artist = d.artist;
       line = d.line;
