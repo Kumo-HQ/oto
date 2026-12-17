@@ -2,6 +2,33 @@
   import { onMount } from "svelte";
   export let lyrics: { time: number; text: string }[];
   export let current: number;
+  export let karaokeAudio: HTMLAudioElement | undefined = undefined;
+  export let duration = 0;
+  function highlight(node: HTMLSpanElement, audio: HTMLAudioElement) {
+    let raf = 0;
+    function paint() {
+      cancelAnimationFrame(raf);
+      const start = lyrics[current]?.time;
+      if (start !== undefined) {
+        const end = lyrics[current + 1]?.time ?? duration;
+        const ratio = (audio.currentTime - start) / Math.max(0.01, end - start);
+        node.style.setProperty(
+          "--fill",
+          Math.min(100, Math.max(0, ratio * 100)) + "%",
+        );
+      }
+      if (!audio.paused && !audio.ended) raf = requestAnimationFrame(paint);
+    }
+    const events = ["playing", "seeked", "pause", "loadedmetadata"];
+    for (const event of events) audio.addEventListener(event, paint);
+    paint();
+    return {
+      destroy() {
+        cancelAnimationFrame(raf);
+        for (const event of events) audio.removeEventListener(event, paint);
+      },
+    };
+  }
   export let seek: (seconds: number) => void;
   let frame: HTMLDivElement, sheet: HTMLDivElement;
   let centers: number[] = [];
@@ -98,7 +125,9 @@
         disabled={line.time < 0}
         onclick={(e) => tap(e, line.time)}
       >
-        {line.text}
+        {#if karaokeAudio && current === i && preview < 0 && line.time >= 0}
+          <span class="sweep" use:highlight={karaokeAudio}>{line.text}</span>
+        {:else}{line.text}{/if}
       </button>
     {/each}
   </div>
@@ -157,6 +186,15 @@
   .sheet button.lit {
     color: var(--gold);
     text-shadow: 0 0 18px #ffaa3940;
+  }
+  .sweep {
+    background: linear-gradient(
+      90deg,
+      var(--gold) var(--fill, 0%),
+      #fff2e2 var(--fill, 0%)
+    );
+    background-clip: text;
+    color: transparent;
   }
   output {
     position: absolute;

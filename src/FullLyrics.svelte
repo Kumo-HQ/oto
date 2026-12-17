@@ -2,6 +2,10 @@
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import Lyrics from "./Lyrics.svelte";
+  export let karaoke: boolean,
+    toggleKaraoke: () => void,
+    audio: HTMLAudioElement,
+    duration: number;
   export let title: string,
     artist: string,
     lyrics: { time: number; text: string }[],
@@ -18,7 +22,13 @@
 <section class="fullscreenLyrics" aria-label="Fullscreen lyrics">
   <div class="songHeading"><strong>{title}</strong><span>{artist}</span></div>
   {#if lyrics.length}
-    <Lyrics {lyrics} {current} {seek} />
+    <Lyrics
+      {lyrics}
+      {current}
+      {seek}
+      karaokeAudio={karaoke ? audio : undefined}
+      {duration}
+    />
   {:else}
     <div class="empty">No lyrics available</div>
   {/if}
@@ -37,6 +47,15 @@
       <Icon name="next" size={18} />
     </button>
   </div>
+  <button
+    class="sing"
+    aria-label="Karaoke highlight"
+    aria-pressed={karaoke}
+    onclick={toggleKaraoke}
+    title="Toggle karaoke highlight"
+  >
+    <Icon name="Lyrics Studio" size={18} /> Karaoke
+  </button>
   <button
     class="exit"
     bind:this={close}
@@ -103,6 +122,20 @@
     right: 3vw;
     bottom: clamp(18px, 3vh, 48px);
     color: var(--gold);
+  }
+  .sing {
+    position: absolute;
+    left: 3vw;
+    bottom: clamp(18px, 3vh, 48px);
+    height: 48px;
+    gap: 8px;
+    border: 1px solid var(--line);
+    font-size: 14px;
+  }
+  .sing[aria-pressed="true"] {
+    color: var(--gold);
+    border-color: #ffb45588;
+    background: #ffb45514;
   }
   .empty {
     flex: 1;

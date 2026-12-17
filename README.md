@@ -157,6 +157,8 @@ Move Oto to the monitor you want to use. In **Now Playing**, select **Fullscreen
 
 ![Oto showing Midnight Rain in fullscreen with the active lyric highlighted in gold, playback controls below and the exit button at bottom right](docs/fullscreen-lyrics.png)
 
+Toggle **Karaoke** in the bottom-left corner or use **Settings → Fullscreen lyrics → Karaoke highlight**. The gold highlight moves across each line using line timestamps to estimate progress. This setting is independent of the mini player and desktop overlay.
+
 Click a timed line or drag the lyrics to seek. Use the controls at the bottom to pause, resume or change songs without leaving fullscreen.
 
 Oto temporarily hides its lyrics overlay, waveform and mini player on this monitor. They stay visible on other monitors. Press **Esc** or click **Exit fullscreen** in the bottom-right corner to restore the desktop layout.
@@ -188,10 +190,10 @@ Trim an intro or outro from the current MP3 and keep the same filename in Navidr
 
 ![Audio Studio keeping 3 to 19 seconds of Midnight Rain and showing four shifted lyric timestamps](docs/audio-studio.png)
 
-### Preview the cut
+### Listen to the cut
 
 1. Drag the gold boundaries around the part to keep. You can also play the song and click **Set here** at each boundary, then adjust in 0.1-second steps.
-2. Choose **Preview selection** to hear the kept audio or **Last 5s** to check the ending. The waveform fills as you listen. MP3 cuts snap to audio frames.
+2. Choose **Play selection** to hear the kept audio or **Play ending** to check the ending. The waveform fills as you listen. MP3 cuts snap to audio frames.
 3. Check the lyric lane and timestamp list. In the example above, keeping **00:03 to 00:19** produces a 16-second clip. The first retained line moves from **00:04 to 00:01**. Lines starting before the selection or at or beyond its end are removed.
 
 ### Library requests for local agents
@@ -206,9 +208,9 @@ Use action next or previous for navigation. For action queueControl, pass contro
 
 Publishing requires [Oto Bridge v0.5.0 or later](https://github.com/Kumo-HQ/oto-bridge#readme), Navidrome download access and a writable backup folder outside the music library. Set `OTO_ENABLE_AUDIO=true` in the bridge container and recreate it. Connect the bridge in **Settings → Oto Bridge**.
 
-1. Select **Check recording and backup**. Oto looks for a unique MP3 match. Verify the relative path and review the lyric timestamps again.
-2. Choose **Review trim**, then **Back up and replace**. The bridge backs up the original MP3 and any matching `.lrc` file before replacing them. Allow Navidrome to rescan so other listeners see the new duration and lyrics.
-3. To undo a trim, check the recording again and choose **Restore previous**. If the trim created a new sidecar, restoring removes it.
+1. Select **Save audio**. Oto looks for a unique MP3 match. Verify the relative path and review the lyric timestamps again.
+2. Confirm with **Back up and replace**. The bridge backs up the original MP3 and any matching `.lrc` file before replacing them. Allow Navidrome to rescan so other listeners see the new duration and lyrics.
+3. To undo a trim, choose **Restore previous backup**, then **Confirm restore**. If the trim created a new sidecar, restoring removes it.
 
 **Before editing a shared library**, try a copy first. The bridge supports standard MP3s up to 128 MiB and simple UTF-8 LRC timestamps such as `[00:04.00]`. An existing same-name `.lrc` takes priority over local lyrics. If absent, Oto supplies its synced lyrics when available. Plain text has no timestamps to shift. Embedded lyrics and some ID3 variants are unsupported.
 

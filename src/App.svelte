@@ -1926,6 +1926,7 @@
     miniAuto: false,
     miniStyle: wavePrefs(),
     overlayStyle: wavePrefs(),
+    fullKaraoke: false,
     miniKaraoke: false,
     karaoke: false,
     opacity: 1,
@@ -1979,6 +1980,7 @@
       const prefs = JSON.parse(localStorage.getItem("oto.desktop") || "{}");
       for (const key of ["mini", "lyrics", "wave", "top"] as const)
         desktop[key] = prefs[key] === true;
+      desktop.fullKaraoke = prefs.fullKaraoke === true;
       desktop.karaoke = prefs.karaoke === true;
       desktop.miniKaraoke = (prefs.miniKaraoke ?? prefs.karaoke) === true;
       desktop.miniLayout = miniLayout(prefs.miniLayout);
@@ -2267,6 +2269,13 @@
   />{/if}
 {#if fullLyrics}
   <FullLyrics
+    karaoke={desktop.fullKaraoke}
+    toggleKaraoke={() => {
+      desktop.fullKaraoke = !desktop.fullKaraoke;
+      saveDesktop();
+    }}
+    {audio}
+    {duration}
     title={song.title}
     artist={song.artist}
     {lyrics}
@@ -2909,7 +2918,7 @@
             </div>
             {#if isTauri()}
               {#snippet control(
-                id: Part | "karaoke" | "miniKaraoke",
+                id: Part | "karaoke" | "miniKaraoke" | "fullKaraoke",
                 label: string,
                 icon: string,
               )}
@@ -2918,7 +2927,11 @@
                   aria-label={label}
                   aria-pressed={desktop[id]}
                   onclick={() => {
-                    if (id === "karaoke" || id === "miniKaraoke") {
+                    if (
+                      id === "karaoke" ||
+                      id === "miniKaraoke" ||
+                      id === "fullKaraoke"
+                    ) {
                       desktop[id] = !desktop[id];
                       saveDesktop();
                     } else toggleDesktop(id);
@@ -2929,6 +2942,24 @@
                   </span>
                 </button>
               {/snippet}
+              <div
+                class="desktopPrefs"
+                role="group"
+                aria-label="Fullscreen lyrics settings"
+              >
+                <h2><Icon name="fullscreen" size={22} /> Fullscreen lyrics</h2>
+                <div class="desktopOptions">
+                  {@render control(
+                    "fullKaraoke",
+                    "Karaoke highlight",
+                    "Lyrics Studio",
+                  )}
+                </div>
+                <p class="hint">
+                  Fill each line with gold as it plays. Timing follows the start
+                  of each line.
+                </p>
+              </div>
               <div
                 class="desktopPrefs miniPrefs"
                 role="group"

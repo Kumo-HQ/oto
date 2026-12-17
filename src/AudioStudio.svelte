@@ -56,12 +56,27 @@
   $: cues = review?.lyrics ? parseLyrics(review.lyrics) : timed ? lyrics : [];
   $: kept = cues.filter((l) => l.time >= start && l.time < end);
   $: blocked = !!cues.length && !kept.length;
+  let modal: HTMLDialogElement;
+  $: trimHint =
+    !Number.isFinite(duration) || duration <= 0
+      ? "Waiting for the track duration. Try playing the song."
+      : duration < 1 || end - start < 1
+        ? "Keep at least one second between Start and End."
+        : !valid
+          ? "The whole song is selected. To cut an intro, seek to the first part you want to keep and click Set here beside Start."
+          : blocked
+            ? "No timed lyrics fall inside this cut. Adjust Start or End to keep at least one lyric line."
+            : "";
+  $: reason = !connected
+    ? "Connect to Navidrome to save. You can still play the selection."
+    : locked
+      ? "Finish lyric timing or wait for lyric sync to complete."
+      : trimHint;
   function mark(which: string, value: number) {
     if (!Number.isFinite(value)) return;
     value = Math.round(Math.max(0, Math.min(duration, value)) * 100) / 100;
     if (which === "start") start = Math.min(value, Math.max(0, end - 1));
     else tail = Math.max(0, duration - Math.max(start + 1, value));
-    action = "";
   }
   function stop() {
     cancelAnimationFrame(frame);
@@ -107,11 +122,14 @@
     }
     return bars;
   }
-  async function inspect() {
+  async function inspect(kind: "trim" | "restore") {
+    if (busy || locked || !connected || (kind === "trim" && reason)) return;
+    stop();
     busy = true;
     message = "";
     review = undefined;
-    action = "";
+    action = kind;
+    modal.showModal();
     try {
       const cfg = await invoke<{ url: string; prefix: string } | null>(
         "bridge_config",
@@ -180,6 +198,7 @@
       const saved = restore
         ? owner.read("lyrics:audioBackup:" + id + ":" + result.version)
         : null;
+      modal.close();
       onChanged(
         id,
         owner,
@@ -195,7 +214,6 @@
       message = String(e);
       review = undefined;
     } finally {
-      action = "";
       busy = false;
     }
   }
@@ -292,30 +310,56 @@
         </div>
       {/each}
     </div>
-    <div class="actions">
-      <button class="gold" disabled={!valid || busy} onclick={() => preview()}>
-        <Icon name={previewing ? "pause" : "play"} size={16} />{previewing
-          ? "Stop preview"
-          : "Preview selection"}
-      </button><button
-        disabled={!valid || busy || previewing}
+    <div class="actions trimBar">
+      <button onclick={() => preview()} disabled={busy || !duration}>
+        <Icon name={previewing ? "pause" : "play"} size={16} />
+        {previewing ? "Stop playback" : "Play selection"}
+      </button>
+      <button
+        disabled={!duration || busy || previewing}
         onclick={() => preview(true)}
+        title="Play the last five seconds of the selection"
       >
-        Last 5s
-      </button><button
+        <Icon name="next" size={15} />Play ending
+      </button>
+      <button
+        disabled={busy || (!start && !tail)}
         onclick={() => {
           stop();
           start = tail = 0;
-          action = "";
+          message = "";
         }}
       >
         Reset
-      </button><strong>Keep {stamp(end - start)}</strong>
+      </button>
+      <button
+        class="gold saveAudio"
+        disabled={busy || !!reason}
+        aria-describedby="cut-reason"
+        onclick={() => inspect("trim")}
+      >
+        <Icon name="Audio Studio" size={17} /> Save audio
+      </button>
     </div>
-    <p class="hint">
-      Gold marks the part to keep. The waveform fills as you listen. MP3 cuts
-      snap to audio frames.
+    <p class="trimHint" id="cut-reason" role="status">
+      {reason ||
+        "Keep " +
+          stamp(start) +
+          " to " +
+          stamp(end) +
+          " · New length " +
+          stamp(end - start)}
     </p>
+    {#if audioNotice}<p role="status">{audioNotice}</p>{/if}
+    {#if connected}
+      <button
+        class="backup"
+        disabled={busy || locked}
+        onclick={() => inspect("restore")}
+      >
+        Restore previous backup
+      </button>
+    {/if}
   </div>
   <div>
     <h2>
@@ -340,72 +384,140 @@
         No timed lyrics. Plain text cannot be trimmed automatically.
       </p>{/if}
   </div>
-  <div>
-    <h2><Icon name="monitor" size={19} />Oto Bridge</h2>
-    {#if audioNotice}<p role="status">{audioNotice}</p>{/if}
-    {#if !connected}<p class="hint">
-        Connect to Navidrome to edit MP3 files. Preview is available in demo
-        mode.
-      </p>
-    {:else}
-      {#if locked}<p class="hint">
-          Finish lyric timing or wait for lyric sync to complete first.
-        </p>{/if}
-      {#if !review}<button disabled={busy || locked} onclick={inspect}>
-          {busy ? "Checking…" : "Check recording and backup"}
-        </button>
+  <dialog
+    bind:this={modal}
+    aria-labelledby="cut-heading"
+    oncancel={(e) => {
+      if (busy) e.preventDefault();
+    }}
+  >
+    <h2 id="cut-heading">
+      <Icon name="Audio Studio" size={20} />{action === "restore"
+        ? "Restore previous backup"
+        : "Save audio"}
+    </h2>
+    <strong>{song.title}</strong> · {song.artist}
+    {#if review}
+      <p class="path">{review.path}</p>
+      {#if action === "restore"}
+        {#if review.canRestore}<p>
+            Replace the current MP3 and lyrics with the previous backup for
+            everyone using this library?
+          </p>
+        {:else}<p>No matching backup is available for this version.</p>{/if}
       {:else}
-        <p class="hint">{review.path}</p>
-        {#if review.lyrics && review.lyrics.trim() !== local.trim()}<p>
-            The server lyrics differ. The server version will replace the local
-            lyrics. Check the timeline above.
-          </p>{/if}
-        {#if !action}
-          <div class="actions">
-            <button
-              class="gold"
-              disabled={!valid || blocked || locked}
-              onclick={() => (action = "trim")}
-            >
-              Review trim
-            </button>
-            {#if review.canRestore}<button onclick={() => (action = "restore")}>
-                Restore previous
-              </button>{/if}
-          </div>
-        {:else}
+        <div class="summary">
+          <span>Keep <b>{stamp(start)} – {stamp(end)}</b></span>
+          <span>New length <b>{stamp(end - start)}</b></span>
+          <span>
+            Lyrics kept <b>
+              {cues.length
+                ? kept.length + " / " + cues.length
+                : "No synced lines"}
+            </b>
+          </span>
+        </div>
+        {#if review.lyrics && review.lyrics.trim() !== local.trim()}
           <p>
-            {action === "restore"
-              ? "Replace the current audio and lyrics with the previous backup?"
-              : "Keep " +
-                stamp(start) +
-                " to " +
-                stamp(end) +
-                " and replace the MP3 and synced lyrics at this path?"}
+            The server lyrics differ from this PC. Saving uses the server
+            version and replaces your local lyrics.
           </p>
-          <p class="hint">
-            The bridge will back up the current files first. This affects every
-            listener. Other clients may need a Navidrome rescan.
-          </p>
-          <div class="actions">
-            <button class="gold" disabled={busy || locked} onclick={publish}>
-              {busy
-                ? "Saving…"
-                : action === "restore"
-                  ? "Confirm restore"
-                  : "Back up and replace"}
-            </button><button disabled={busy} onclick={() => (action = "")}>
-              Cancel
-            </button>
-          </div>
-        {/if}{/if}{/if}
+        {/if}
+        {#if cues.length && kept.length}
+          <p>First line at {stamp(kept[0].time - start)} · {kept[0].text}</p>
+        {/if}
+        <p>
+          Oto Bridge will back up the original MP3 and any matching LRC file,
+          then replace them for everyone using this library.
+        </p>
+        {#if reason}<p role="alert">{reason}</p>{/if}
+      {/if}
+    {/if}
     {#if message}<p role="alert">{message}</p>{/if}
-  </div>
+    {#if busy}<p role="status">
+        {review ? "Saving…" : "Checking the MP3 and backup…"}
+      </p>{/if}
+    <div class="actions confirm">
+      <button disabled={busy} onclick={() => modal.close()}>
+        {message || (action === "restore" && !review?.canRestore)
+          ? "Close"
+          : "Cancel"}
+      </button>
+      {#if review && (action === "trim" || review.canRestore)}
+        <button
+          class="gold"
+          disabled={busy || locked || (action === "trim" && !!reason)}
+          onclick={publish}
+        >
+          {action === "restore" ? "Confirm restore" : "Back up and replace"}
+        </button>
+      {/if}
+    </div>
+  </dialog>
 </div>
 
 <style>
   .cutter {
     font-size: 14px;
+  }
+  dialog {
+    color: #fff0df;
+    background: #291c29;
+    border: 1px solid #925964;
+    border-radius: 14px;
+    width: min(540px, 88vw);
+    max-height: 85vh;
+    padding: 24px;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+  }
+  dialog::backdrop {
+    background: #110914bb;
+  }
+  dialog h2 { display:flex; align-items:center; gap:10px; }
+  dialog p {
+    color: #e5c5c9;
+    margin: 12px 0;
+  }
+  dialog .path {
+    font-size: 13px;
+  }
+  .summary {
+    display: flex;
+    gap: 16px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    background: #180f19;
+    padding: 14px;
+    border-radius: 9px;
+  }
+  .summary b {
+    display: block;
+    color: var(--gold);
+  }
+  .confirm {
+    justify-content: flex-end;
+    margin-top: 20px;
+  }
+  .trimBar {
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+  .trimBar button {
+    gap: 8px;
+  }
+  .cutter button.backup {
+    color: #d9bccc;
+    border: 0;
+    padding: 4px 0;
+    font-size: 13px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .trimHint {
+    margin: 10px 0 14px;
+    color: #ffdbab;
+    line-height: 1.5;
   }
   .song,
   .actions,
@@ -417,7 +529,7 @@
     flex-wrap: wrap;
   }
   .song button,
-  .actions strong {
+  .saveAudio {
     margin-left: auto;
   }
   .cutter button {
