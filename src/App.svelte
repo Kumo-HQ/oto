@@ -10,6 +10,7 @@
       delay: enter && !reduced.matches ? 45 : 0,
     });
   }
+  import AudioStudio from "./AudioStudio.svelte";
   import Studio from "./Studio.svelte";
   import { applyTiming, retime, type Cuts } from "./timing";
   import Lyrics from "./Lyrics.svelte";
@@ -1224,10 +1225,39 @@
     }
     load((pos + n + queue.length) % queue.length, true);
   }
+  let audioNotice = "";
+  function audioChanged(
+    id: string,
+    owner: Profile,
+    words: string,
+    durationAfter: number,
+    message: string,
+  ) {
+    owner.save({
+      ["lyrics:" + id]: words,
+      ["lyrics:timing:" + id]: "0",
+      ["lyrics:cuts:" + id]: "{}",
+      ["lyrics:marks:" + id]: "[]",
+      ["lyrics:original:" + id]: words,
+      ["lyrics:bridge:" + id]: "null",
+      ["lyrics:withdrawn:" + id]: "null",
+      ["lyrics:issue:" + id]: JSON.stringify({ state: waiting }),
+    });
+    if (profile !== owner) return;
+    const track = library.find((t) => t.id === id);
+    if (track && durationAfter > 0) track.duration = durationAfter;
+    if (song.id !== id) return;
+    audio.pause();
+    load(pos, false);
+    audioNotice = message;
+    audio.preload = "metadata";
+    audio.load();
+  }
   function load(i: number, start: boolean, seconds = 0) {
     profile?.finish("skipped");
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
+    audioNotice = "";
     song = queue[i];
     clearTimeout(moodTimer);
     moodMessage = "";
@@ -1859,7 +1889,8 @@
   }}
   onended={() => {
     profile?.finish("completed");
-    if (page === "Lyrics Studio" && marks.length) return;
+    if (page === "Audio Studio" || (page === "Lyrics Studio" && marks.length))
+      return;
     step(1, true);
   }}
   onerror={() =>
@@ -1907,7 +1938,7 @@
   <div class="brand">
     <img src="/oto.png" alt="Oto" /><span aria-hidden="true">Oto</span>
   </div>
-  {#each ["Now Playing", "Library", "Lyrics Studio", "Presets"] as p}
+  {#snippet sidebarItem(p: string)}
     <button
       title={compact ? p : undefined}
       aria-label={p}
@@ -1917,6 +1948,9 @@
     >
       <Icon name={p} size={22} /><span>{p}</span>
     </button>
+  {/snippet}
+  {#each ["Now Playing", "Library", "Presets"] as p}
+    {@render sidebarItem(p)}
   {/each}
   <div class="saved">
     {#if !compact && Object.keys(presets).length}
@@ -1941,6 +1975,9 @@
       />
     {/if}
   </div>
+  {@render sidebarItem("Lyrics Studio")}
+  {@render sidebarItem("Audio Studio")}
+  <hr class="studioDivider" />
   <button
     class="settings"
     title={compact ? "Settings" : undefined}
@@ -2224,6 +2261,30 @@
               {/if}
             </div>
           </div>
+        {:else if page === "Audio Studio"}
+          {#key revision}
+            <AudioStudio
+              {song}
+              {audio}
+              {time}
+              {duration}
+              {playing}
+              {seek}
+              {toggle}
+              {levels}
+              {lyrics}
+              {cover}
+              {pixel}
+              connected={!!media && isTauri()}
+              {profile}
+              locked={sync.state === "Uploading…" ||
+                pendingLyrics ||
+                finding ||
+                !!marks.length}
+              onChanged={audioChanged}
+              {audioNotice}
+            />
+          {/key}
         {:else if page === "Lyrics Studio"}
           {#key revision}
             <Studio

@@ -169,3 +169,11 @@ While Oto is running, read the current port and token from `%LOCALAPPDATA%\music
 3. A `queued` response acknowledges the command. Use `{"action":"status"}` to check playback. An unknown ID returns 404 and an empty preset returns 409.
 
 These controls provide discovery and playback. Changes to saved rules and recommendation preferences stay in the Oto editor.
+
+## Audio Studio
+
+Open the current track in **Audio Studio**. Drag the selection edges, press **Set here** during playback or use the 0.1-second adjustments. Preview the selection or its last five seconds. The waveform fills as the song plays. The lyric lane shows which line starts remain and the list shows their new times.
+
+To publish, use a bridge build with audio editing enabled (`OTO_ENABLE_AUDIO=true`) and a writable backup mount outside the library. Select **Check recording and backup**. Oto checks for a unique original MP3 using Navidrome download access. Confirm the relative path, check the server lyrics, then choose **Review trim → Back up and replace**. The existing simple synced LRC takes priority. If absent, Oto sends its timed lyrics when available. Plain text cannot be shifted. MP3 frame boundaries can introduce a small timing difference.
+
+After Navidrome rescans, check the recording again and choose **Restore previous** to undo a trim. This requires the exact edited MP3 and lyric version. Later metadata or lyric edits can require manual recovery from the backup folder. See the Oto Bridge README for limitations.

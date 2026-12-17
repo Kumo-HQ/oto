@@ -85,6 +85,9 @@ fn emotion_conflict(body: &str) -> String {
 }
 
 async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Value, String> {
+    let audio = payload
+        .as_ref()
+        .is_some_and(|body| body.get("action").is_some());
     let url = bridge_url(&c.url)?;
     let builder = Client::builder();
     // Plain HTTP is only for direct connections to trusted local destinations.
@@ -94,13 +97,14 @@ async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Valu
         builder
     };
     let client = builder
-        .timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(if audio { 120 } else { 12 }))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "Could not initialize HTTP.")?;
     let base = url.as_str().trim_end_matches('/');
     let req = match payload {
         None => client.get(format!("{base}/health")),
+        Some(body) if audio => client.post(format!("{base}/v1/audio")).json(&body),
         Some(body) if emotions => client.post(format!("{base}/v1/emotions")).json(&body),
         Some(body) if body.get("sha256").is_some() => {
             client.post(format!("{base}/v1/resolve")).json(&body)
@@ -115,6 +119,15 @@ async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Valu
             .json()
             .await
             .map_err(|_| "Unexpected bridge response.".into()),
+        404 if audio => Err("Update Oto Bridge to a build with Audio Studio.".into()),
+        403 if audio => Err("Enable OTO_ENABLE_AUDIO=true in Oto Bridge.".into()),
+        400 | 409 | 422 if audio => Err(response
+            .text()
+            .await
+            .unwrap_or_else(|_| "Check the song and try again.".into())
+            .chars()
+            .take(240)
+            .collect()),
         404 if emotions => Err("Install Oto Bridge 0.4.0 or later.".into()),
         403 if emotions => {
             Err("Enable OTO_ENABLE_EMOTIONS=true in the bridge container and recreate it.".into())
@@ -369,4 +382,24 @@ mod tests {
             assert!(bridge_url(url).is_err(), "{url}");
         }
     }
+}
+
+#[tauri::command]
+pub async fn bridge_audio(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+    target: String,
+    edit: Value,
+) -> Result<Value, String> {
+    let s = session(&state)?;
+    let c = read(&entry(&app, &s)?)?;
+    if serde_json::to_string(&[&c.url, &c.prefix]).unwrap() != target
+        || !matches!(
+            edit["action"].as_str(),
+            Some("inspect" | "trim" | "restore")
+        )
+    {
+        return Err("Bridge configuration changed. Preview again.".into());
+    }
+    request(&c, Some(edit)).await
 }

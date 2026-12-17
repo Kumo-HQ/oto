@@ -418,6 +418,7 @@ fn main() {
             bridge::bridge_path,
             bridge::bridge_resolve,
             bridge::bridge_sync,
+            bridge::bridge_audio,
             bridge::bridge_emotions,
             bridge::navidrome_moods,
             bridge::bridge_undo,

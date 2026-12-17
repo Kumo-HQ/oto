@@ -596,6 +596,13 @@ aside.compact .brand img {
   transition: width 200ms;
   flex: none;
 }
+aside .studioDivider {
+  flex: none;
+  align-self: stretch;
+  border: 0;
+  border-top: 1px solid #e2a6ad30;
+  margin: 7px 10px;
+}
 aside > button {
   width: 100%;
   min-height: 44px;
@@ -734,7 +741,7 @@ kbd {
   margin-top: 2px;
 }
 .queue .lit {
-  background: #ffb45510;
+  background: #ffb45518;
 }
 .saved .pager button {
   width: auto;
@@ -961,7 +968,6 @@ select option { background: #291c29; color: #fff0de }
 .matches pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font:inherit;line-height:1.7;color:#d5bbc5}
 .recordColumn .queue button {padding:6px 8px;gap:10px;font-size:15px}
 .recordColumn .queue small {font-size:13px}
-.recordColumn .queue .lit {box-shadow:inset 3px 0 var(--gold)}
 @media(max-height:690px) {
   section:has(.listening) {padding-block:12px}
   .recordSummary {grid-template-columns:min(42%,19vh) minmax(0,1fr);padding-bottom:10px}
