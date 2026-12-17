@@ -5,6 +5,7 @@ export type Request = {
   action: "searchLibrary" | "playSelection" | "queueControl";
   kind?: Kind | "auto";
   query?: string;
+  listAll?: boolean;
   artist?: string;
   id?: string;
   mode?: "shuffle" | "ordered" | "only";
@@ -56,7 +57,14 @@ export function searchLibrary(
     artist = norm(req.artist || ""),
     kind = req.kind || "auto";
   const found = new Map<string, Choice>();
-  if (!library.length || (!q && kind !== "library")) return [];
+  // The private controller can enumerate names for speech matching. Never
+  // enumerate lyric text or allow a blank playback selection.
+  const listing =
+    req.action === "searchLibrary" &&
+    req.listAll === true &&
+    !q &&
+    ["artist", "album", "song"].includes(kind);
+  if (!library.length || (!q && kind !== "library" && !listing)) return [];
   if (kind === "library")
     return [
       {
@@ -76,6 +84,7 @@ export function searchLibrary(
     by: string,
     rank: number,
   ) {
+    if (listing) rank = 1;
     if (!rank) return;
     const key = k + ":" + id;
     let item = found.get(key);
@@ -132,6 +141,7 @@ export function searchLibrary(
         add(t, "lyrics", t.id, t.title, t.artist, 100);
     }
   }
+  if (listing) return [...found.values()];
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 10);
 }
 

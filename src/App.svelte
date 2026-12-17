@@ -14,6 +14,41 @@
   import Studio from "./Studio.svelte";
   import { applyTiming, retime, type Cuts } from "./timing";
   import Lyrics from "./Lyrics.svelte";
+  import FullLyrics from "./FullLyrics.svelte";
+
+  let fullLyrics = false,
+    switchingScreen = false;
+  let enterLyrics: HTMLButtonElement;
+  function leaveScreen() {
+    fullLyrics = false;
+    void tick().then(() => enterLyrics?.focus({ preventScroll: true }));
+  }
+  async function setScreen(enabled: boolean) {
+    if (switchingScreen || enabled === fullLyrics) return;
+    switchingScreen = true;
+    try {
+      if (isTauri()) await invoke("lyrics_fullscreen", { enabled });
+      else if (enabled) await document.documentElement.requestFullscreen();
+      else if (document.fullscreenElement) await document.exitFullscreen();
+      if (enabled) fullLyrics = true;
+      else leaveScreen();
+    } catch {
+      error = "Could not change fullscreen mode.";
+    } finally {
+      switchingScreen = false;
+    }
+  }
+  function browserScreen() {
+    if (!isTauri() && !document.fullscreenElement) leaveScreen();
+  }
+  onMount(() => {
+    window.addEventListener("oto-leave-fullscreen", leaveScreen);
+    document.addEventListener("fullscreenchange", browserScreen);
+    return () => {
+      window.removeEventListener("oto-leave-fullscreen", leaveScreen);
+      document.removeEventListener("fullscreenchange", browserScreen);
+    };
+  });
   import Library from "./Library.svelte";
   let browser: Library;
   import Atmosphere from "./Atmosphere.svelte";
@@ -35,7 +70,7 @@
   import Icon from "./Icon.svelte";
   import { Profile } from "./profile";
 
-  import { lookup, firstTitleMatch } from "./lookup";
+  import { lookup, firstTitleMatch, defaultLyricsQuery } from "./lookup";
   let automatic = false,
     pendingLyrics = false,
     attempted = -1;
@@ -44,7 +79,6 @@
     finding = false,
     searchJob: ReturnType<typeof lookup> | undefined;
   let searchTitle = "",
-    searchArtist = "",
     manualJob: ReturnType<typeof lookup> | undefined;
   import UndoUpload from "./UndoUpload.svelte";
   let rejected = false;
@@ -70,33 +104,167 @@
     loadLyrics(revision);
   }
   function reviewLyrics() {
-    searchTitle = song.title;
-    searchArtist = song.artist;
+    searchTitle = defaultLyricsQuery(song);
     reviewing = true;
     manualJob = currentSearch();
   }
   function searchVersions() {
     const title = searchTitle.trim(),
-      artist = searchArtist.trim(),
       version = revision;
     if (!title) return;
+    if (title === defaultLyricsQuery(song)) {
+      manualJob = currentSearch();
+      return;
+    }
     const job = lookup(
-      { ...song, title, artist },
-      title,
-      artist,
+      song,
       () => revision === version && reviewing && manualJob === job,
-      true,
+      title,
     );
     manualJob = job;
   }
-  function currentSearch() {
+  import { nextForPreparation, recentMiss, playbackProgress } from "./preload";
+  let prepareLyrics = false,
+    prepareMood = false,
+    playedRevision = -1;
+  let progress = 0,
+    lastPosition = NaN,
+    checkedLyrics = "",
+    checkedMood = "";
+  let prepared: { track: Track; job: ReturnType<typeof lookup> } | undefined;
+
+  function miss(track: Track) {
+    return recentMiss(profile?.read("lyrics:miss:" + track.id), track);
+  }
+
+  async function automaticSearch(track: Track, active: () => boolean) {
+    const owner = profile;
+    let completed = true;
+    const rows = await lookup(track, active, track.title, undefined, () => {
+      completed = false;
+    });
+    if (completed && active() && owner === profile && !firstTitleMatch(rows)) {
+      owner?.save({
+        ["lyrics:miss:" + track.id]: JSON.stringify([
+          Date.now(),
+          track.title,
+          track.artist,
+        ]),
+      });
+    }
+    return rows;
+  }
+
+  function upcoming() {
+    return nextForPreparation(
+      queue,
+      pos,
+      repeatOne,
+      repeat && !(shuffled && prefs.reshuffle),
+    );
+  }
+
+  function prepareNext() {
+    const owner = profile;
+    if (
+      !owner ||
+      !media ||
+      !playing ||
+      audio.paused ||
+      audio.seeking ||
+      playedRevision !== revision ||
+      (!prepareLyrics && !prepareMood)
+    )
+      return;
+    if (Number.isFinite(lastPosition))
+      progress = playbackProgress(lastPosition, time, progress);
+    lastPosition = time;
+    if (progress < 15) return;
+    const track = upcoming();
+    if (!track) return;
+    const id = track.id;
+    if (prepareLyrics && automatic && !finding && checkedLyrics !== id) {
+      checkedLyrics = id;
+      if (
+        !owner.docs["lyrics:" + id] &&
+        !owner.read("lyrics:rejected:" + id) &&
+        !miss(track)
+      ) {
+        const active = () =>
+          owner === profile &&
+          prepareLyrics &&
+          automatic &&
+          (song.id === id || (playing && upcoming()?.id === id));
+        void invoke<any[]>("lyrics", { id })
+          .then((result) => {
+            if (
+              !active() ||
+              song.id === id ||
+              result?.length ||
+              owner.docs["lyrics:" + id]
+            )
+              return;
+            const job = automaticSearch(track, active);
+            prepared = { track, job };
+            job.then(
+              (rows) => {
+                if ((!rows.length || !active()) && prepared?.job === job)
+                  prepared = undefined;
+              },
+              () => {
+                if (prepared?.job === job) prepared = undefined;
+              },
+            );
+          })
+          .catch(() => {
+            /* Leave normal playback lookup enabled. */
+          });
+      }
+    }
+    if (
+      prepareMood &&
+      available &&
+      autoMood &&
+      !working &&
+      !moods[id]?.analysis &&
+      checkedMood !== id
+    ) {
+      checkedMood = id;
+      working = id;
+      void invoke<Analysis>("analyze_emotion", { id, guard })
+        .then((analysis) => {
+          if (
+            owner !== profile ||
+            !prepareMood ||
+            !autoMood ||
+            (song.id !== id && upcoming()?.id !== id)
+          )
+            return;
+          saveMood(id, { ...moods[id], analysis });
+          if (
+            song.id === id &&
+            playedRevision === revision &&
+            playing &&
+            !audio.paused
+          )
+            void syncMood("auto");
+        })
+        .catch(() => {
+          /* GPU busy or offline. Retry normally on playback. */
+        })
+        .finally(() => {
+          working = "";
+          scheduleMood();
+        });
+    }
+  }
+
+  function currentSearch(background = false) {
     const version = revision;
-    const job = (searchJob ??= lookup(
-      song,
-      song.title,
-      song.artist,
-      () => version === revision,
-    ));
+    const active = () => version === revision;
+    const job = (searchJob ??= background
+      ? automaticSearch(song, active)
+      : lookup(song, active));
     job.catch(() => {
       if (searchJob === job) searchJob = undefined;
     });
@@ -278,14 +446,18 @@
       !playing ||
       audio.paused ||
       pendingLyrics ||
+      playedRevision !== version ||
       source.trim() ||
       attempted === version
     )
       return;
     attempted = version;
+    if (miss(song)) return;
     finding = true;
     try {
-      const best = firstTitleMatch(await currentSearch());
+      const job = currentSearch(true);
+      const best = firstTitleMatch(await job);
+      if (!best && searchJob === job) searchJob = undefined;
       if (
         rejected ||
         !automatic ||
@@ -417,7 +589,12 @@
     attemptMood = -1,
     queuedMood = -1,
     moodTimer = 0;
-  $: waitingMood = available && autoMood && media && !moods[song.id]?.analysis && (queuedMood === revision || (playing && attemptMood !== revision));
+  $: waitingMood =
+    available &&
+    autoMood &&
+    media &&
+    !moods[song.id]?.analysis &&
+    (queuedMood === revision || (playing && attemptMood !== revision));
   $: localStorage.otoMood = autoMood ? "on" : "off";
   $: localStorage.otoGuard = guard ? "on" : "off";
   $: localStorage.otoEffects = effectsOn ? "on" : "off";
@@ -451,7 +628,8 @@
     const tags = moodInfo(m, song.moods).tags;
     if (
       mode === "auto" &&
-      (!uploads.emotions ||
+      (playedRevision !== revision ||
+        !uploads.emotions ||
         !(m?.added?.length || m?.removed?.length || m?.analysis) ||
         (!tags.length && !m.removed?.length))
     )
@@ -552,7 +730,8 @@
       !media ||
       !available ||
       !profile ||
-      (!manual && (!autoMood || queuedMood !== revision || moods[song.id]?.analysis))
+      (!manual &&
+        (!autoMood || queuedMood !== revision || moods[song.id]?.analysis))
     )
       return;
     clearTimeout(moodTimer);
@@ -992,6 +1171,9 @@
       edited: storedUploads?.edited === true,
     };
     automatic = next.read("autoLyrics") === true;
+    prepareLyrics = next.read("prepareLyrics") === true;
+    prepareMood = next.read("prepareMood") === true;
+    prepared = undefined;
     prefs = preferences(next.read("playback") || {});
     tags = next.read("tags") || {};
     tagAliases = next.read("tagAliases") || {};
@@ -1138,6 +1320,7 @@
     }
   }
   function go(p: string) {
+    if (fullLyrics && p !== "Now Playing") void setScreen(false);
     if (page === "Lyrics Studio" && p !== page) {
       timing = savedTiming;
       cuts = savedCuts;
@@ -1396,7 +1579,17 @@
     audio.preload = seconds ? "metadata" : "none";
     checkpoint();
     finding = false;
-    searchJob = undefined;
+    progress = 0;
+    lastPosition = NaN;
+    checkedLyrics = checkedMood = "";
+    searchJob =
+      prepareLyrics &&
+      automatic &&
+      prepared?.track.id === song.id &&
+      !miss(song)
+        ? prepared.job
+        : undefined;
+    prepared = undefined;
     resetVerification();
     loadLyrics(++revision);
     if (start) play();
@@ -1968,6 +2161,13 @@
 
 <svelte:window
   onkeydown={(e) => {
+    if (fullLyrics) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void setScreen(false);
+      }
+      return;
+    }
     if (e.key === "Escape") menu = false;
     shortcut(e);
   }}
@@ -1986,12 +2186,18 @@
       time = audio.currentTime;
       const stamp = profile?.recent[song.id];
       profile?.sample(time, audio.duration || song.duration);
+      prepareNext();
       if (stamp !== profile?.recent[song.id]) profile = profile;
       checkpoint(false);
     }
   }}
   onvolumechange={() => checkpoint()}
+  onseeking={() => {
+    progress = 0;
+    lastPosition = NaN;
+  }}
   onplaying={() => {
+    playedRevision = revision;
     if (attemptedMoodSync !== revision) void syncMood("auto");
     playing = true;
     scheduleMood();
@@ -2059,6 +2265,19 @@
     track={song.id}
     {analyser}
   />{/if}
+{#if fullLyrics}
+  <FullLyrics
+    title={song.title}
+    artist={song.artist}
+    {lyrics}
+    {current}
+    {playing}
+    {seek}
+    {step}
+    {toggle}
+    exit={() => setScreen(false)}
+  />
+{/if}
 <aside class:compact id="sidebar" aria-label="Oto navigation">
   <div class="brand">
     <img src="/oto.png" alt="Oto" /><span aria-hidden="true">Oto</span>
@@ -2190,13 +2409,18 @@
                     {/each}
                     {#if working === song.id || moodMessage || waitingMood}<button
                         onclick={() => (showTags = true)}
-                        title={moodMessage || (working && working !== song.id ? "Finishing the previous song" : "Analyzing on this PC")}
+                        title={moodMessage ||
+                          (working && working !== song.id
+                            ? "Finishing the previous song"
+                            : "Analyzing on this PC")}
                       >
                         {working === song.id
                           ? "Analyzing…"
                           : moodMessage.startsWith("GPU busy")
                             ? "Waiting for GPU"
-                            : moodMessage ? "Analysis unavailable" : "Queued for analysis"}
+                            : moodMessage
+                              ? "Analysis unavailable"
+                              : "Queued for analysis"}
                       </button>{/if}
                   </div>
                 </div>
@@ -2269,7 +2493,18 @@
                   />
                 </div>{/if}
               {#if lyrics.length && !reviewing}
-                {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
+                {#if !fullLyrics}
+                  {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
+                {/if}
+                <button
+                  class="enterLyrics"
+                  title="Fullscreen lyrics"
+                  aria-label="Fullscreen lyrics"
+                  bind:this={enterLyrics}
+                  onclick={() => setScreen(true)}
+                >
+                  <Icon name="fullscreen" size={19} />
+                </button>
               {:else if reviewing}
                 {#key revision}
                   <div class="matches">
@@ -2289,18 +2524,11 @@
                       oninput={() => (manualJob = undefined)}
                     >
                       <label>
-                        Song title<input
+                        Lyrics search<input
                           required
                           maxlength="256"
                           bind:value={searchTitle}
-                          placeholder="Try another title"
-                        />
-                      </label>
-                      <label>
-                        Artist<input
-                          maxlength="256"
-                          bind:value={searchArtist}
-                          placeholder="Any artist"
+                          placeholder="Title, artist - title, or title artist"
                         />
                       </label>
                       <button
@@ -2313,8 +2541,8 @@
                     </form>
                     <div class="searchTip">
                       <small>
-                        Only the search changes. Your song details stay the
-                        same.
+                        Use a space or dash in either order. Song details stay
+                        unchanged.
                       </small>
                       <button onclick={reviewLyrics}>Reset</button>
                     </div>
@@ -2341,10 +2569,12 @@
                             </button>
                           </details>
                         {:else}<p>
-                            No matches. Try a shorter title or clear the artist.
+                            No matches. Try the title alone or another spelling.
                           </p>{/each}
-                      {:catch}<p>
-                          Could not reach LRCLIB. Try again later.
+                      {:catch reason}<p>
+                          {reason instanceof Error
+                            ? reason.message
+                            : "Could not reach LRCLIB. Try again later."}
                         </p>{/await}{/if}
                     {#if media && !rejected && lyrics.length}
                       <button
@@ -2374,7 +2604,7 @@
                       title="Search LRCLIB for this song"
                       onclick={reviewLyrics}
                     >
-                      <Icon name="search" size={16} />Search lyrics by title
+                      <Icon name="search" size={16} />Search lyrics
                     </button>
                   {/if}
                   {#if rejected && profile}<div class="serverUndo">
@@ -2864,6 +3094,44 @@
                 {/if}
               </div>{/if}
             <Playback {prefs} {configure} />
+            {#if profile && media}
+              <div>
+                <h2><Icon name="shuffle" size={19} /> Prepare next song</h2>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={prepareLyrics}
+                    onchange={(e) => {
+                      prepareLyrics = e.currentTarget.checked;
+                      profile?.save({
+                        prepareLyrics: JSON.stringify(prepareLyrics),
+                      });
+                      if (!prepareLyrics) prepared = undefined;
+                      checkedLyrics = "";
+                    }}
+                  /> Find lyrics ahead of playback
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={prepareMood}
+                    onchange={(e) => {
+                      prepareMood = e.currentTarget.checked;
+                      profile?.save({
+                        prepareMood: JSON.stringify(prepareMood),
+                      });
+                      checkedMood = "";
+                    }}
+                  /> Analyze emotions for the next atmosphere
+                </label>
+                <p class="hint">
+                  After 15 seconds of listening, Oto prepares only the next
+                  queued song. Lyrics require Auto-find. Atmosphere requires
+                  automatic emotion analysis. Publishing waits until the song
+                  plays and follows your sync settings.
+                </p>
+              </div>
+            {/if}
             <div>
               <h2><Icon name="Lyrics Studio" size={19} /> Lyrics</h2>
               <label>

@@ -77,3 +77,33 @@ test("mood synonyms and all-library shuffle", () => {
   assert.equal(find("library", "")[0].tracks.length, 3);
   assert.equal(find("auto", "no such name").length, 0);
 });
+
+test("local matching can list every artist without sending lyrics or changing playback", () => {
+  const tracks = Array.from({ length: 25 }, (_, i) => ({
+    ...library[0],
+    id: String(i),
+    artist: "Artist " + i,
+  }));
+  const request = {
+    action: "searchLibrary",
+    kind: "artist",
+    listAll: true,
+  } as const;
+  const results = searchLibrary(request, tracks, {}, () => {
+    throw Error("no lyrics");
+  });
+  assert.equal(results.length, 25);
+  assert.equal(
+    searchLibrary({ ...request, action: "playSelection" }, tracks, {}, () => "")
+      .length,
+    0,
+  );
+  assert.equal(
+    searchLibrary({ ...request, kind: "lyrics" }, tracks, {}, () => "").length,
+    0,
+  );
+  assert.equal(
+    searchLibrary({ ...request, query: "artist" }, tracks, {}, () => "").length,
+    10,
+  );
+});

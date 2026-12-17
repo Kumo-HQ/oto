@@ -2498,6 +2498,7 @@ name = "oto"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "httpdate",
  "keyring",
  "md5",
  "reqwest 0.12.28",

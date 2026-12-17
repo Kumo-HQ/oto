@@ -43,6 +43,8 @@ export class Profile {
           "playback",
           "overrides",
           "autoLyrics",
+          "prepareLyrics",
+          "prepareMood",
           "uploadOptions",
         ].includes(name) ||
         name.startsWith("emotion:") ||

@@ -3,6 +3,57 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
+// Fullscreen is temporary. Leave tray preferences and overlay placements intact.
+static LYRICS_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn refresh_layers(app: &AppHandle, restore: bool) {
+    use std::sync::atomic::Ordering;
+    if !restore && !LYRICS_FULLSCREEN.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let screen = main.current_monitor().ok().flatten();
+    let hide = !restore && !main.is_minimized().unwrap_or(false);
+    for label in ["lyrics", "wave", "mini"] {
+        let Some(layer) = app.get_webview_window(label) else {
+            continue;
+        };
+        let same = screen
+            .as_ref()
+            .zip(layer.current_monitor().ok().flatten().as_ref())
+            .is_some_and(|(a, b)| a.position() == b.position());
+        if hide && same {
+            let _ = layer.hide();
+        } else if !layer.is_visible().unwrap_or(true) {
+            let _ = layer.show();
+        }
+    }
+}
+
+pub fn leave_fullscreen(app: &AppHandle) {
+    if LYRICS_FULLSCREEN.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_fullscreen(false);
+            let _ = main.eval("window.dispatchEvent(new Event('oto-leave-fullscreen'))");
+        }
+        refresh_layers(app, true);
+    }
+}
+
+#[tauri::command]
+pub async fn lyrics_fullscreen(window: WebviewWindow, enabled: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Invalid window".into());
+    }
+    // Tauri enters borderless fullscreen on the window's current display.
+    window.set_fullscreen(enabled).map_err(|e| e.to_string())?;
+    LYRICS_FULLSCREEN.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    refresh_layers(window.app_handle(), !enabled);
+    Ok(())
+}
+
 pub fn toggle(app: &AppHandle, part: &str) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.eval(format!(
@@ -50,7 +101,11 @@ pub async fn desktop_window(
     if window.label() != "main" || !matches!(view.as_str(), "mini" | "lyrics" | "wave") {
         return Err("Invalid desktop view".into());
     }
-    configure(&app, &window, &view, enabled, editing, rect, moving).map_err(|e| e.to_string())
+    configure(&app, &window, &view, enabled, editing, rect, moving).map_err(|e| e.to_string())?;
+    if enabled && !moving {
+        refresh_layers(&app, false);
+    }
+    Ok(())
 }
 fn configure(
     app: &AppHandle,

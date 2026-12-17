@@ -397,12 +397,18 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                desktop::refresh_layers(window.app_handle(), false);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "mini" {
                     api.prevent_close();
                     desktop::toggle(window.app_handle(), "mini");
-                } else if window.label() == "main" && window.hide().is_ok() {
-                    api.prevent_close()
+                } else if window.label() == "main" {
+                    desktop::leave_fullscreen(window.app_handle());
+                    if window.hide().is_ok() {
+                        api.prevent_close()
+                    }
                 }
             }
         })
@@ -424,6 +430,7 @@ fn main() {
             bridge::navidrome_moods,
             bridge::bridge_undo,
             desktop::desktop_window,
+            desktop::lyrics_fullscreen,
             desktop::desktop_monitors,
             desktop::mini_action,
             desktop::mini_height,

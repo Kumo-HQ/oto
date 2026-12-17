@@ -1,8 +1,79 @@
 use serde_json::Value;
 use tauri::Manager;
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const GAP: Duration = Duration::from_millis(350);
+static SEARCH: tokio::sync::Mutex<Limiter> = tokio::sync::Mutex::const_new(Limiter {
+    finished: None,
+    until: None,
+});
+
+struct Limiter {
+    finished: Option<tokio::time::Instant>,
+    until: Option<u64>,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn retry_until(value: Option<&str>, now: u64) -> u64 {
+    let value = value.unwrap_or("").trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        // Round up because the current second is already partially elapsed.
+        return now.saturating_add(seconds.max(1)).saturating_add(1);
+    }
+    httpdate::parse_http_date(value)
+        .ok()
+        .and_then(|date| date.duration_since(UNIX_EPOCH).ok())
+        .map(|date| date.as_secs())
+        .filter(|deadline| *deadline > now)
+        .unwrap_or_else(|| now.saturating_add(61))
+}
+
 #[tauri::command]
-pub async fn search_lyrics(title: String, artist: String) -> Result<Vec<Value>, String> {
+pub async fn search_lyrics(
+    app: tauri::AppHandle,
+    title: String,
+    artist: String,
+    general: bool,
+) -> Result<Vec<Value>, String> {
+    let path = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Local storage unavailable")?
+        .join("lrclib-retry-until");
+    let mut gate = SEARCH.lock().await;
+    let until = *gate.until.get_or_insert_with(|| {
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0)
+    });
+    if until > now_secs() {
+        return Err(format!("LRCLIB cooldown {until}"));
+    }
+    if let Some(last) = gate.finished {
+        tokio::time::sleep_until(last + GAP).await;
+    }
+    let result = request_lyrics(title, artist, general, &mut gate).await;
+    gate.finished = Some(tokio::time::Instant::now());
+    if let Some(deadline) = gate.until.filter(|v| *v > now_secs()) {
+        let _ = std::fs::write(path, deadline.to_string());
+    }
+    result
+}
+
+async fn request_lyrics(
+    title: String,
+    artist: String,
+    general: bool,
+    gate: &mut Limiter,
+) -> Result<Vec<Value>, String> {
     if title.trim().is_empty() || title.len() > 1024 || artist.len() > 1024 {
         return Err("Invalid search".into());
     }
@@ -14,14 +85,21 @@ pub async fn search_lyrics(title: String, artist: String) -> Result<Vec<Value>, 
         .map_err(|_| "Network unavailable")?;
     let mut request = client
         .get("https://lrclib.net/api/search")
-        .query(&[("track_name", title)]);
+        .query(&[(if general { "q" } else { "track_name" }, title)]);
     if !artist.is_empty() {
         request = request.query(&[("artist_name", artist)]);
     }
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| "Connection failed")?
+    let mut response = request.send().await.map_err(|_| "Connection failed")?;
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let header = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok());
+        let until = retry_until(header, now_secs());
+        gate.until = Some(until);
+        return Err(format!("LRCLIB cooldown {until}"));
+    }
+    response = response
         .error_for_status()
         .map_err(|_| "Search unavailable")?;
     let mut bytes = vec![];
@@ -80,4 +158,16 @@ pub fn export_lrc(app: tauri::AppHandle, title: String, body: String) -> Result<
         }
     }
     Err("Too many copies".into())
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    #[test]
+    fn respects_seconds_dates_and_missing_retry_headers() {
+        assert_eq!(retry_until(Some("30"), 100), 131);
+        assert_eq!(retry_until(Some("Thu, 01 Jan 1970 00:05:00 GMT"), 100), 300);
+        assert_eq!(retry_until(None, 100), 161);
+        assert_eq!(retry_until(Some("invalid"), 100), 161);
+    }
 }

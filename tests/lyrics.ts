@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  defaultLyricsQuery,
+  lookup,
   firstTitleMatch,
   captions,
   rank,
@@ -142,4 +144,83 @@ test("plain lyrics get one ordered mark per line, including zero", () => {
   const final = appendMark(second, 7, 3, 10);
   assert.deepEqual(final, [0, 3460, 7000]);
   assert.equal(appendMark(final, 8, 3, 10), final);
+});
+test("a collection artist never blocks title search", async () => {
+  const collection = { ...song, artist: "My collection" };
+  const result = await lookup(
+    collection,
+    () => true,
+    song.title,
+    async (q) => (q.artist ? [] : [match]),
+  );
+  assert.equal(firstTitleMatch(result)?.id, 1);
+});
+test("parse artist before or after title and merge duplicate hits", async () => {
+  for (const input of [
+    "任我行 陳奕迅",
+    "陳奕迅 - 任我行 (Official MV)",
+    "陳奕迅　任我行",
+    "任我行—陳奕迅",
+  ]) {
+    const queries: string[] = [];
+    const result = await lookup(
+      { ...song, title: input, artist: "Collection" },
+      () => true,
+      input,
+      async (q) => {
+        queries.push(JSON.stringify(q));
+        return q.general || q.title === match.trackName ? [match] : [];
+      },
+    );
+    assert.equal(firstTitleMatch(result)?.id, 1, input);
+    assert.equal(result.length, 1);
+    assert.equal(new Set(queries).size, queries.length);
+    assert.ok(queries.length <= 5);
+  }
+});
+test("mixed script names and multiword titles can match in either order", async () => {
+  for (const [input, title, artist] of [
+    ["Eason Chan 任我行", "任我行", "Eason Chan"],
+    ["夜に駆ける YOASOBI", "夜に駆ける", "YOASOBI"],
+    ["Taylor Swift Love Story", "Love Story", "Taylor Swift"],
+  ]) {
+    const result = await lookup(
+      { ...song, title },
+      () => true,
+      input,
+      async (q) =>
+        q.title === title
+          ? [{ ...match, trackName: title, artistName: artist }]
+          : [],
+    );
+    assert.equal(firstTitleMatch(result)?.id, 1, input);
+  }
+});
+test("no automatic selection on fragment alone, stop stale searches", async () => {
+  const result = await lookup(
+    song,
+    () => true,
+    "任我行 Other",
+    async () => [match],
+  );
+  assert.equal(firstTitleMatch(result), undefined);
+  let calls = 0;
+  assert.deepEqual(
+    await lookup(
+      song,
+      () => calls === 0,
+      "任我行 Other",
+      async () => {
+        calls++;
+        return [match];
+      },
+    ),
+    [],
+  );
+  assert.equal(calls, 1);
+});
+
+test("lyrics search defaults to the title and full artist or just the title", () => {
+  assert.equal(defaultLyricsQuery(song), song.title + " - " + song.artist);
+  assert.equal(defaultLyricsQuery({ ...song, artist: "  " }), song.title);
 });

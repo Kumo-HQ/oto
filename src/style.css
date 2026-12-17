@@ -1018,7 +1018,7 @@ select option { background: #291c29; color: #fff0de }
 .miniParts button{flex:1}
 .miniConfig input{accent-color:var(--gold);width:auto;margin:0}
 
-.lyricSearch {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;align-items:end;gap:9px;margin:12px 0 6px}
+.lyricSearch {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:9px;margin:12px 0 6px}
 .lyricSearch label {margin:0;font-size:13px;color:#ebc9cf;min-width:0}
 .lyricSearch input:not([type]) {width:100%;min-width:0;margin:6px 0 0;padding:9px 10px;font-size:15px;height:40px}
 .lyricSearch button {display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;font-size:14px}
@@ -1026,7 +1026,6 @@ select option { background: #291c29; color: #fff0de }
 .searchTip {display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .matches .searchTip small {white-space:normal;margin:0}
 .searchTip button {padding:5px 9px;font-size:13px;color:var(--gold)}
-@media(max-width:1000px){.lyricSearch{grid-template-columns:minmax(0,1fr) auto}.lyricSearch label:first-child{grid-column:1/-1}}
 
 .lyricState{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin:4px 0}
 .lyricState .syncBadge{min-width:0;flex:1}
@@ -1085,3 +1084,11 @@ select option { background: #291c29; color: #fff0de }
   #sidebar .saved > button {padding-block:4px}
   #sidebar .studioDivider { margin-block: 4px; }
 }
+
+#app:has(> .fullscreenLyrics) > :is(aside,main,footer) {display:none}
+.lyricColumn {position:relative}
+.lyricColumn .enterLyrics {
+  position:absolute;right:0;bottom:0;color:var(--gold);padding:10px;
+  background:#20131dcc;border:1px solid var(--line)
+}
+.lyricColumn .enterLyrics:hover {background:#492939}

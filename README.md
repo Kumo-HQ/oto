@@ -11,6 +11,7 @@ Oto is a Windows music player for Navidrome. Shuffle your entire library, sing a
 | What you want to do | Where to start |
 | --- | --- |
 | Find lyrics while you listen | Turn on [Auto-find](#lyrics-in-now-playing) in Now Playing. |
+| Sing along on a second display | Move Oto to that display and open [Fullscreen lyrics](#fullscreen-lyrics). |
 | Fix late lyrics or add timestamps by ear | Open [Lyrics Studio](#lyrics-studio). |
 | Remove a music video intro and keep lyrics in sync | Preview a trim in [Audio Studio](#audio-studio). |
 | Change the scene for a song | Open [Manage tags](#local-emotions) in Now Playing. |
@@ -136,15 +137,29 @@ Closing Oto's main window leaves these views running. Choose **Quit Oto** in the
 
 ## Lyrics in Now Playing
 
-Turn on **Auto-find** in Now Playing or **Settings → Lyrics**. When you play a song, Oto checks this PC, then Navidrome. If neither has lyrics, Oto searches [LRCLIB](https://lrclib.net/docs) and saves the first matching title locally. Only tracks you play trigger a lookup. [Publishing to Navidrome](#publish-synced-lyrics) is a separate option.
+Turn on **Auto-find** in Now Playing or **Settings → Lyrics**. When you play a song, Oto checks this PC, then Navidrome. If neither has lyrics, Oto searches [LRCLIB](https://lrclib.net/docs) and saves the first matching title locally. By default, only tracks you play trigger a lookup. [Publishing to Navidrome](#publish-synced-lyrics) is a separate option.
 
-If you hear a different recording, choose **Change version**. If there are no lyrics yet, choose **Search lyrics by title**. Edit the title or artist, expand a result, then choose **Use these lyrics**. For lines that appear too early or too late, open [Lyrics Studio](#lyrics-studio).
+In **Settings → Prepare next song**, opt into finding lyrics or analyzing emotions for the next queued track after 15 seconds of playback. Each requires its corresponding automatic feature. Oto skips repeat-one and unpredictable reshuffles. It keeps upcoming lyrics in memory and emotion analysis in the local profile. Preparation never publishes to the Bridge. Automatic publishing waits for playback.
 
-Online lookup sends the title and sometimes the artist to LRCLIB through a separate HTTPS client without Navidrome credentials. Oto uses artist, album, timing and duration to rank recordings. It also tries alternate Chinese spellings with OpenCC. See [OpenCC notices](public/opencc-notices.txt).
+LRCLIB requests run one at a time with at least 350 ms between them. Oto respects Retry-After on throttling. Unsuccessful automatic searches are cached per profile for 24 hours unless the title or artist changes. Manual searches bypass that cache but still respect throttling.
+
+If you hear a different recording, choose **Change version**. If there are no lyrics yet, choose **Search lyrics**. Enter a title alone or combine it with the artist in either order using spaces or a dash, expand a result, then choose **Use these lyrics**. For lines that appear too early or too late, open [Lyrics Studio](#lyrics-studio).
+
+Oto tries up to five searches and merges duplicate results. The library artist is a hint so collection names can stay in your tags. Online lookup sends your query or song title and sometimes the artist to LRCLIB through a separate HTTPS client without Navidrome credentials. Oto uses artist, album, timing and duration to rank recordings. It also tries alternate Chinese spellings with OpenCC. See [OpenCC notices](public/opencc-notices.txt).
 
 In **Now Playing**, open **Change version** and choose **No version is correct** below the results to hide this song’s lyrics and pause automatic matching and publishing for this local profile. Your edits remain available. Choose **Undo rejection** or manually select a replacement to resume.
 
 Rejection alone leaves the server untouched. For a recorded upload, **Undo server upload** lets you review the audio path and restore the previous LRC or archive a newly created LRC (Bridge 0.3.0 or later). **Restore archived upload** reverses that server action. Changed files are protected. Allow Navidrome time to rescan.
+
+## Fullscreen lyrics
+
+Move Oto to the monitor you want to use. In **Now Playing**, select **Fullscreen lyrics** in the bottom-right corner of the lyrics panel. The current line stays centered as the song plays, with the song title and artist above it. Dynamic atmosphere stays visible when enabled.
+
+![Oto showing Midnight Rain in fullscreen with the active lyric highlighted in gold, playback controls below and the exit button at bottom right](docs/fullscreen-lyrics.png)
+
+Click a timed line or drag the lyrics to seek. Use the controls at the bottom to pause, resume or change songs without leaving fullscreen.
+
+Oto temporarily hides its lyrics overlay, waveform and mini player on this monitor. They stay visible on other monitors. Press **Esc** or click **Exit fullscreen** in the bottom-right corner to restore the desktop layout.
 
 ## Lyrics Studio
 
@@ -181,7 +196,7 @@ Trim an intro or outro from the current MP3 and keep the same filename in Navidr
 
 ### Library requests for local agents
 
-Use the authenticated controller above. Send {"action":"searchLibrary","kind":"artist","query":"Kai"} to search the loaded profile. Kinds include auto, artist, album, song, lyrics, mood and library. The library kind needs no query. An optional artist narrows a song or album. Oto returns up to ten ranked matches with IDs and counts. Lyrics are searched locally in saved text and are omitted from the search response.
+Use the authenticated controller above. Send {"action":"searchLibrary","kind":"artist","query":"Kai"} to search the loaded profile. Kinds include auto, artist, album, song, lyrics, mood and library. The library kind needs no query. An optional artist narrows a song or album. By default, Oto returns up to ten ranked matches with IDs and counts. For local speech matching, send `{"action":"searchLibrary","kind":"artist","listAll":true}` without a query to list all artists. This also works for `album` and `song`. Lyrics are searched locally in saved text and are omitted from the search response.
 
 To start a match, resend the search fields with action playSelection and the exact returned id. Oto resolves again before replacing the queue. Albums default to disc and track order. Artists and moods shuffle their matches. A song or lyric match starts first, followed by the shuffled library. Override mode with ordered, shuffle or only (single song). Check status for the returned revision, playback progress and shuffle state.
 
