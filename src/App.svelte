@@ -640,10 +640,240 @@
     activePreset = "",
     presetMode: Mode | "" = "";
   let menu = false;
+  import {
+    collectionAlbum,
+    weeklyMixes,
+    monday,
+    type Weekly,
+    type Suggestion,
+    mix,
+    presetLabels,
+    type PresetRules,
+  } from "./library";
+  const emptyRules: PresetRules = { include: "", exclude: "", all: false };
+  let rules: Record<string, PresetRules> = {},
+    draft = { ...emptyRules },
+    editingMix = "",
+    words = "";
+
+  let recommend = false,
+    pickingAlbums = true,
+    needle = "",
+    pickPage = 1;
+  let weekly: Weekly | undefined,
+    expanded = "",
+    copying = "",
+    today = Date.now();
+  function persistWeek(value: Weekly) {
+    weekly = value;
+    profile?.save({ weeklyMixes: JSON.stringify(value) });
+    expanded = "";
+  }
+  function refreshWeek(manual = false, saved = personal) {
+    if (!profile || busy || !recommend || !library.length) return;
+    persistWeek(
+      weeklyMixes(
+        library,
+        searchTags,
+        profile.recent,
+        Date.now(),
+        saved,
+        weekly,
+        manual,
+      ),
+    );
+  }
+  function dismiss(id: string) {
+    if (weekly)
+      persistWeek({
+        ...weekly,
+        items: weekly.items.filter((x) => x.id !== id),
+        hidden: [...weekly.hidden, id],
+      });
+  }
+  function copySuggestion(item: Suggestion, edit: boolean) {
+    resetDraft();
+    draft = { ...item.rules };
+    preset = item.name;
+    copying = item.id;
+    if (item.rules.history) presetMode = "Discovery";
+    if (edit || Object.hasOwn(presets, preset)) void showBuilder();
+    else storeMix();
+  }
+  $: if (
+    recommend &&
+    !busy &&
+    profile &&
+    library.length &&
+    (!weekly ||
+      weekly.week !== monday(today) ||
+      Math.abs(library.length - weekly.size) >= Math.max(10, weekly.size * 0.2))
+  )
+    refreshWeek(false, personal);
+  $: suggestions =
+    recommend && weekly
+      ? weekly.items
+          .map((item) => ({
+            ...item,
+            tracks: mix(
+              library,
+              "",
+              searchTags,
+              item.rules,
+              profile?.recent,
+              Date.now(),
+            ),
+          }))
+          .filter((x) => x.tracks.length)
+      : [];
+  $: personal = [
+    ...presetEntries.map(([name, q]) => ({
+      name,
+      id: rules[name]?.id || "saved:" + name,
+      keywords: [q, rules[name]?.include].filter(Boolean).join(" "),
+      tracks: mix(
+        library,
+        q,
+        searchTags,
+        rules[name],
+        profile?.recent,
+        Date.now(),
+      ),
+      mode: Object.hasOwn(overrides, name) ? overrides[name] : prefs.mode,
+    })),
+  ];
+  $: catalog = [
+    ...personal,
+    ...suggestions.map(({ rules: filter, ...x }) => ({
+      ...x,
+      keywords:
+        x.keywords +
+        (/\b(calm|chill|peaceful|mellow|soft)\b/i.test(x.keywords)
+          ? " relaxing"
+          : ""),
+      mode: filter.history ? ("Discovery" as Mode) : prefs.mode,
+    })),
+  ];
+  $: if (isTauri())
+    void invoke("publish_presets", {
+      items: catalog.map(({ tracks, ...info }) => ({
+        ...info,
+        count: tracks.length,
+      })),
+    }).catch(console.warn);
+  function playMix(id: string) {
+    const item = catalog.find((x) => x.id === id);
+    if (item?.tracks.length && !busy)
+      choose(item.tracks, 0, true, "Songs", item.mode);
+  }
+  $: sourceKey = pickingAlbums ? ("albums" as const) : ("songs" as const);
+  $: chosenIds = draft[sourceKey] || [];
+  $: choices =
+    page === "Presets"
+      ? Array.from(
+          new Map(
+            library
+              .filter((t) => !pickingAlbums || t.album)
+              .map((t) => [
+                pickingAlbums ? collectionAlbum(t) : t.id,
+                (pickingAlbums ? t.album : t.title) +
+                  " - " +
+                  (pickingAlbums ? t.albumArtist || t.artist : t.artist),
+              ]),
+          ).entries(),
+        ).filter(([, text]) =>
+          text.toLowerCase().includes(needle.trim().toLowerCase()),
+        )
+      : [];
+  $: pickPage = Math.max(1, Math.min(pickPage, Math.ceil(choices.length / 6)));
+  function toggleChoice(id: string) {
+    draft = {
+      ...draft,
+      [sourceKey]: chosenIds.includes(id)
+        ? chosenIds.filter((x) => x !== id)
+        : [...chosenIds, id],
+    };
+  }
   $: selectedMode =
-    activePreset && presets[activePreset] === query
-      ? overrides[activePreset] || prefs.mode
+    activePreset && Object.hasOwn(overrides, activePreset)
+      ? overrides[activePreset]
       : prefs.mode;
+  $: visibleLibrary = activePreset
+    ? mix(
+        library,
+        presets[activePreset],
+        searchTags,
+        rules[activePreset],
+        profile?.recent,
+        Date.now(),
+      )
+    : library;
+  $: preview =
+    page === "Presets"
+      ? mix(library, words, searchTags, draft, profile?.recent, Date.now())
+      : [];
+  $: labels =
+    page === "Presets"
+      ? Array.from(
+          new Set(library.flatMap((t) => presetLabels(t, searchTags))),
+        ).sort()
+      : [];
+  $: duplicate =
+    preset.trim() !== editingMix && Object.hasOwn(presets, preset.trim());
+  let buildingMix = false;
+  async function showBuilder() {
+    buildingMix = true;
+    await tick();
+    const input = document.querySelector<HTMLInputElement>("#presetName");
+    input?.focus({ preventScroll: true });
+    input?.closest("section")?.scrollTo(0, 0);
+  }
+  function resetDraft() {
+    copying = "";
+    buildingMix = false;
+    preset = editingMix = words = presetMode = "";
+    draft = { ...emptyRules };
+    needle = "";
+    pickPage = 1;
+  }
+  function storeMix(remove?: string) {
+    if (remove || editingMix) {
+      const key = remove || editingMix;
+      delete presets[key];
+      delete overrides[key];
+      delete rules[key];
+    }
+    if (!remove) {
+      const name = preset.trim();
+      presets = { ...presets, [name]: words.trim() };
+      rules = {
+        ...rules,
+        [name]: {
+          ...draft,
+          id:
+            draft.id ||
+            (editingMix ? "saved:" + editingMix : crypto.randomUUID()),
+        },
+      };
+      if (presetMode) overrides = { ...overrides, [name]: presetMode };
+    }
+    presets = { ...presets };
+    rules = { ...rules };
+    overrides = { ...overrides };
+    profile?.save({
+      presets: JSON.stringify(presets),
+      overrides: JSON.stringify(overrides),
+      presetRules: JSON.stringify(rules),
+    });
+    if (!remove && copying) dismiss(copying);
+    if (!remove || editingMix === remove) resetDraft();
+  }
+  function openMix(name: string) {
+    go("Library");
+    activePreset = name;
+    browser?.reset("Songs", "");
+  }
+
   function configure(next: Preferences) {
     prefs = next;
     profile?.save({ playback: JSON.stringify(prefs) });
@@ -666,7 +896,27 @@
     );
     moodMessage = "";
     attemptMood = -1;
+    resetDraft();
+    weekly = next.read("weeklyMixes") || undefined;
+    expanded = "";
+    recommend = next.read("recommend") === true;
+    rules = next.read("presetRules") || {};
     presets = next.read("presets") || {};
+    let migrated = false;
+    for (const name of Object.keys(presets)) {
+      if (!rules[name]?.id) {
+        rules = {
+          ...rules,
+          [name]: {
+            ...emptyRules,
+            ...(Object.hasOwn(rules, name) ? rules[name] : {}),
+            id: crypto.randomUUID(),
+          },
+        };
+        migrated = true;
+      }
+    }
+    if (migrated) next.save({ presetRules: JSON.stringify(rules) });
     overrides = next.read("overrides") || {};
     activePreset = "";
     presetMode = "";
@@ -859,6 +1109,10 @@
         pending = false;
         for (const action of await invoke<string[]>("take_controls")) {
           if (retry && !media) continue;
+          if (action.startsWith("preset:")) {
+            playMix(action.slice(7));
+            continue;
+          }
           if (action.startsWith("seek:")) {
             const [, version, ms] = action.split(":");
             if (Number(version) === revision && Number.isFinite(Number(ms)))
@@ -1526,6 +1780,11 @@
         })
         .catch(() => {});
     const cleanupDesktop = setupDesktop();
+    const weekClock = window.setInterval(() => {
+      const now = Date.now();
+      if (new Date(now).toDateString() !== new Date(today).toDateString())
+        today = now;
+    }, 60000);
     const reporter = window.setInterval(publish, 125);
     apiKey = localStorage.method === "key";
     loop = demoAudio();
@@ -1542,6 +1801,7 @@
       cancelAnimationFrame(frame);
       URL.revokeObjectURL(loop);
       cleanupDesktop?.();
+      clearInterval(weekClock);
       clearInterval(reporter);
       clearTimeout(moodTimer);
       clearTimeout(labelTimer);
@@ -1570,7 +1830,9 @@
   ontimeupdate={() => {
     if (!audio.onloadedmetadata && audio.readyState >= 1 && !audio.seeking) {
       time = audio.currentTime;
+      const stamp = profile?.recent[song.id];
       profile?.sample(time, audio.duration || song.duration);
+      if (stamp !== profile?.recent[song.id]) profile = profile;
       checkpoint(false);
     }
   }}
@@ -1663,12 +1925,7 @@
         <button
           title={name}
           onclick={() => {
-            go("Library");
-            if (page === "Library") {
-              activePreset = name;
-              query = presets[name];
-              browser?.reset("Songs", query);
-            }
+            openMix(name);
           }}
         >
           <Icon name="Presets" size={16} /><span>{name}</span>
@@ -2440,108 +2697,405 @@
                 {uploads}
                 {configureUploads}
               />{/if}
+            <div>
+              <h2><Icon name="atmosphere" size={20} />Oto Recommend</h2>
+              <button
+                class="effect mixToggle"
+                aria-pressed={recommend}
+                aria-label="Suggest mixes on this device"
+                onclick={() => {
+                  recommend = !recommend;
+                  profile?.save({ recommend: JSON.stringify(recommend) });
+                }}
+              >
+                <Icon name="waveform" size={26} /><strong>
+                  Suggest mixes on this device
+                </strong><span>{recommend ? "On" : "Off"}</span>
+              </button>
+              <p class="hint">
+                Weekly suggestions use local tags and listening history. Saved
+                mixes stay in your collection.
+              </p>
+            </div>
             <p class="hint tray-hint">
               Closing the window keeps Oto in the system tray. Right-click the
               cassette to quit.
             </p>
           </div>
         {:else if page === "Presets"}
-          <div class="form">
-            <h2>Save a library search</h2>
-            <p>
-              Combine words from tags, genres, songs, albums and artists. All
-              words must match.
-            </p>
-            <label>
-              Preset name<input
-                id="presetName"
-                bind:value={preset}
-                placeholder="Late Night"
-              />
-            </label><label>
-              Search<input bind:value={query} placeholder="Japanese anime" />
-            </label>
-            <label>
-              Shuffle mode
-              <Dropdown
-                value={presetMode}
-                change={(v) => (presetMode = v as Mode | "")}
-                options={[
-                  { value: "", label: "Use playback default" },
-                  ...modes.map((value) => ({ value, label: value })),
-                ]}
-              />
-            </label>
-            <button
-              class="gold"
-              disabled={!preset.trim() || !query.trim()}
-              onclick={() => {
-                presets = { ...presets, [preset.trim()]: query };
-                if (presetMode) overrides[preset.trim()] = presetMode;
-                else delete overrides[preset.trim()];
-                profile?.save({
-                  presets: JSON.stringify(presets),
-                  overrides: JSON.stringify(overrides),
-                });
-                preset = "";
-                presetMode = "";
-                query = "";
-              }}
-            >
-              Save preset
-            </button>
-            {#each presetEntries.slice((presetPage - 1) * 10, presetPage * 10) as [name, q]}<div
-                class="row"
-              >
-                <button
-                  onclick={() => {
-                    go("Library");
-                    activePreset = name;
-                    query = q;
-                  }}
-                >
-                  {name} · {q}
-                  {#if overrides[name]}<small> / {overrides[name]}</small>{/if}
-                </button><button
-                  aria-label={"Edit preset " + name}
-                  onclick={() => {
-                    preset = name;
-                    query = q;
-                    presetMode = overrides[name] || "";
-                    document
-                      .querySelector<HTMLInputElement>("#presetName")
-                      ?.focus();
-                  }}
-                >
-                  Edit
-                </button><button
-                  onclick={() => {
-                    delete presets[name];
-                    presets = { ...presets };
-                    delete overrides[name];
-                    profile?.save({
-                      presets: JSON.stringify(presets),
-                      overrides: JSON.stringify(overrides),
-                    });
-                  }}
-                >
-                  Remove
-                </button>
-              </div>{/each}<Pager
-              label="Preset pages"
-              page={presetPage}
-              count={presetEntries.length}
-              size={10}
-              change={(p) => (presetPage = p)}
-            />
+          <div class="preferences mixes">
+            {#if !buildingMix}
+              <div>
+                <h2>
+                  <Icon name="Presets" size={20} />Saved presets<button
+                    class="gold"
+                    onclick={() => {
+                      resetDraft();
+                      void showBuilder();
+                    }}
+                  >
+                    + New preset
+                  </button>
+                </h2>
+                {#if presetEntries.length}
+                  {#each presetEntries.slice((presetPage - 1) * 10, presetPage * 10) as [name, q]}{@const matches =
+                      catalog.find((item) => item.name === name)!}
+                    <div class="mixRow">
+                      <button class="mixMain" onclick={() => openMix(name)}>
+                        {#if matches.tracks.length}<Artwork
+                            kind="thumbnail"
+                            {pixel}
+                            sources={artwork(
+                              media,
+                              matches.tracks[0],
+                              covers,
+                              true,
+                            )}
+                          />{:else}<Icon name="Presets" size={24} />{/if}
+                        <span>
+                          <strong>{name}</strong>
+                          <small>
+                            {Object.hasOwn(overrides, name)
+                              ? overrides[name]
+                              : prefs.mode}
+                          </small>
+                        </span>
+                      </button>
+
+                      <button
+                        class="mixPlay"
+                        aria-label={"Shuffle " + name}
+                        disabled={busy || !matches.tracks.length}
+                        onclick={() => playMix(matches.id)}
+                      >
+                        <Icon name="shuffle" size={16} />{matches.tracks.length}
+                      </button>
+                      <button
+                        class="mixEdit"
+                        aria-label={"Edit preset " + name}
+                        onclick={() => {
+                          preset = editingMix = name;
+                          words = q;
+                          draft = { ...(rules[name] || emptyRules) };
+                          presetMode = Object.hasOwn(overrides, name)
+                            ? overrides[name]
+                            : "";
+                          void showBuilder();
+                        }}
+                      >
+                        <Icon name="sliders" size={16} /> Edit
+                      </button>
+                    </div>{/each}<Pager
+                    label="Preset pages"
+                    page={presetPage}
+                    count={presetEntries.length}
+                    size={10}
+                    change={(p) => (presetPage = p)}
+                  />
+                {:else}<p class="hint">
+                    Save a mix of albums, songs or tags for one-click playback.
+                  </p>{/if}
+              </div>
+              {#if recommend}
+                <div>
+                  <h2>
+                    <Icon name="atmosphere" size={20} />Suggested for you<button
+                      class="mixEdit"
+                      disabled={busy}
+                      onclick={() => refreshWeek(true)}
+                    >
+                      <Icon name="repeat" size={16} />Refresh
+                    </button>
+                  </h2>
+                  {#each suggestions as item (item.id)}
+                    <div class="mixRow suggestedRow">
+                      <button
+                        class="mixMain"
+                        aria-expanded={expanded === item.id}
+                        onclick={() =>
+                          (expanded = expanded === item.id ? "" : item.id)}
+                      >
+                        <Artwork
+                          kind="thumbnail"
+                          {pixel}
+                          sources={artwork(media, item.tracks[0], covers, true)}
+                        />
+                        <span>
+                          <strong>{item.name}</strong><small>
+                            {item.keywords} &middot; {item.tracks.length}
+                            {item.tracks.length === 1 ? "song" : "songs"}
+                          </small>
+                        </span>
+                      </button>
+                      <button
+                        class="mixPlay"
+                        disabled={busy}
+                        aria-label={"Shuffle " + item.name}
+                        onclick={() => playMix(item.id)}
+                      >
+                        <Icon name="shuffle" size={16} />Play
+                      </button>
+                      <button
+                        class="mixEdit"
+                        aria-label={"Save " + item.name}
+                        onclick={() => copySuggestion(item, false)}
+                      >
+                        + Save
+                      </button>
+                    </div>
+                    {#if expanded === item.id}
+                      <div class="whyMix">
+                        <p class="hint">{item.reason}</p>
+                        {#each item.tracks.slice(0, 5) as track}<div
+                            class="mixSample"
+                          >
+                            <strong>{track.title}</strong><small>
+                              {track.artist}
+                            </small>
+                          </div>{/each}
+                        <div class="mixActions">
+                          <button
+                            class="mixEdit"
+                            onclick={() => copySuggestion(item, true)}
+                          >
+                            <Icon name="sliders" size={16} />Customize
+                          </button><button
+                            class="mixRemove"
+                            onclick={() => dismiss(item.id)}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    {/if}
+                  {:else}<p class="hint">
+                      No new mixes this week. Refresh after adding more music or
+                      tags.
+                    </p>{/each}
+                  <p class="hint">
+                    Select a mix to preview it. Suggestions refresh on Mondays.
+                  </p>
+                </div>
+              {:else}<div>
+                  <h2><Icon name="atmosphere" size={20} />Oto Recommend</h2>
+                  <button
+                    class="mixEdit"
+                    onclick={() => {
+                      recommend = true;
+                      profile?.save({ recommend: "true" });
+                    }}
+                  >
+                    Enable weekly suggestions
+                  </button>
+                  <p class="hint">
+                    Uses your tags and listening history on this device. Change
+                    this in Settings.
+                  </p>
+                </div>{/if}
+            {:else}<div>
+                <h2>
+                  <Icon name="Presets" size={20} />{editingMix
+                    ? "Edit preset"
+                    : "Create a preset"}
+                </h2>
+                <div class="mixFields">
+                  <label>
+                    Preset name<input
+                      id="presetName"
+                      bind:value={preset}
+                      placeholder="Late Night"
+                    />
+                  </label><label>
+                    Search words<input
+                      bind:value={words}
+                      placeholder="Artist, album, title or tag"
+                    />
+                  </label>
+                </div>
+                <details>
+                  <summary>
+                    <Icon name="Library" size={18} />
+                    Collection &middot; {#if draft.albums?.length || draft.songs?.length}
+                      {draft.albums?.length || 0}
+                      {draft.albums?.length === 1 ? "album" : "albums"}, {draft
+                        .songs?.length || 0}
+                      {draft.songs?.length === 1 ? "song" : "songs"}
+                    {:else}Whole library{/if}
+                  </summary>
+                  <p class="hint">
+                    Select albums and individual tracks together. Leave both
+                    empty for the whole library. Filters below narrow your
+                    selection.
+                  </p>
+                  <div class="row tabs">
+                    {#each [true, false] as albums}
+                      <button
+                        class:active={pickingAlbums === albums}
+                        onclick={() => {
+                          pickingAlbums = albums;
+                          needle = "";
+                          pickPage = 1;
+                        }}
+                      >
+                        {albums ? "Albums" : "Songs"}
+                      </button>
+                    {/each}<button
+                      onclick={() =>
+                        (draft = { ...draft, albums: [], songs: [] })}
+                    >
+                      Clear selection
+                    </button>
+                  </div>
+                  <input
+                    aria-label="Find in collection"
+                    placeholder="Search by name or artist"
+                    bind:value={needle}
+                    oninput={() => (pickPage = 1)}
+                  />
+                  {#each choices.slice((pickPage - 1) * 6, pickPage * 6) as [id, text]}
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={chosenIds.includes(id)}
+                        onchange={() => toggleChoice(id)}
+                      />
+                      {text}
+                    </label>
+                  {/each}
+                  <Pager
+                    label="Collection pages"
+                    page={pickPage}
+                    count={choices.length}
+                    size={6}
+                    change={(p) => (pickPage = p)}
+                  />
+                </details>
+              </div>
+              <div>
+                <h2><Icon name="sliders" size={20} />Tags, moods and genres</h2>
+                <p class="hint">
+                  Separate exact names with commas. Exclusions always win.
+                </p>
+                <div class="mixFields">
+                  <label>
+                    Include<input
+                      bind:value={draft.include}
+                      placeholder="happy, energetic"
+                    />
+                  </label>
+                  <label>
+                    Exclude<input
+                      bind:value={draft.exclude}
+                      placeholder="live, sad"
+                    />
+                  </label>
+                </div>
+                {#if labels.length}<div class="mixLabels scroll">
+                    {#each labels.filter((l) => !l.includes(",")) as l}
+                      {@const chosen = draft.include
+                        .toLowerCase()
+                        .split(",")
+                        .map((x) => x.trim())
+                        .includes(l)}
+                      <button
+                        aria-pressed={chosen}
+                        class:gold={chosen}
+                        onclick={() => {
+                          const items = draft.include
+                            .split(",")
+                            .map((x) => x.trim())
+                            .filter(Boolean);
+                          draft.include = (
+                            chosen
+                              ? items.filter((x) => x.toLowerCase() !== l)
+                              : [...items, l]
+                          ).join(", ");
+                        }}
+                      >
+                        {l}
+                      </button>{/each}
+                  </div>{/if}
+                <label>
+                  <input type="checkbox" bind:checked={draft.all} /> Require every
+                  included tag
+                </label>{#if draft.history}<label>
+                    <input
+                      type="checkbox"
+                      checked
+                      onchange={() =>
+                        (draft = { ...draft, history: undefined })}
+                    />
+                    {draft.history === "unheard"
+                      ? "Only songs never played in Oto"
+                      : "Only songs last played over 30 days ago"}
+                  </label>{/if}
+              </div>
+              <div>
+                <h2 aria-live="polite">
+                  <Icon name="shuffle" size={20} />{preview.length} matching {preview.length ===
+                  1
+                    ? "song"
+                    : "songs"}
+                </h2>
+                {#each preview.slice(0, 3) as t}<div class="mixSample">
+                    <Artwork
+                      kind="thumbnail"
+                      {pixel}
+                      sources={artwork(media, t, covers, true)}
+                    /><strong>{t.title}</strong><small>{t.artist}</small>
+                  </div>{:else}<p class="hint">
+                    Try removing a filter or adding another album.
+                  </p>{/each}
+                {#if duplicate}<p class="hint">
+                    That preset name is already in use.
+                  </p>{/if}
+
+                <label>
+                  Shuffle mode
+                  <Dropdown
+                    value={presetMode}
+                    change={(v) => (presetMode = v as Mode | "")}
+                    options={[
+                      { value: "", label: "Use playback default" },
+                      ...modes.map((value) => ({ value, label: value })),
+                    ]}
+                  />
+                </label>
+                <div class="mixActions">
+                  <button
+                    class="gold"
+                    disabled={!profile || !preset.trim() || duplicate}
+                    onclick={() => storeMix()}
+                  >
+                    Save preset
+                  </button>
+                  <button onclick={resetDraft}>
+                    Cancel
+                  </button>{#if editingMix}<button
+                      class="mixRemove"
+                      onclick={() => storeMix(editingMix)}
+                    >
+                      Remove preset
+                    </button>{/if}
+                </div>
+              </div>
+            {/if}
           </div>
         {:else}
+          {#if activePreset}<button
+              onclick={() => {
+                go("Library");
+                browser?.reset();
+              }}
+            >
+              {activePreset} &times; Clear preset
+            </button>{/if}
           <Library
             bind:this={browser}
             {covers}
             {pixel}
             {media}
-            {library}
+            library={visibleLibrary}
             tags={searchTags}
             bind:query
             {choose}

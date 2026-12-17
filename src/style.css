@@ -1034,3 +1034,37 @@ select option { background: #291c29; color: #fff0de }
 .analyzerSetup .hint{margin:6px 0 0;line-height:1.5}
 .analyzerSetup button.gold{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:12px 16px}
 .analyzerSetup ~ progress{width:100%;accent-color:var(--gold,#ffba64)}
+
+.mixLabels { display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow:auto; }
+.mixLabels button { padding:5px 9px; font-size:13px; }
+.mixes {container-type:inline-size}
+.mixes h2 button{margin-left:auto;font-size:14px;padding:8px 13px}
+.preferences .mixToggle{width:100%;padding:12px 16px}
+.mixRow,.mixMain,.mixSample,.mixActions,.mixPlay,.mixEdit,.mixes summary{display:flex;align-items:center;gap:10px}
+.mixRow,.mixSample{padding:6px 0;border-bottom:1px solid var(--line)}
+.mixRow:last-of-type{border-bottom:0}
+.mixMain{flex:1;min-width:0;padding:6px}
+.mixMain span,.mixMain strong,.mixSample strong,.mixSample small{display:block;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.mixes small{color:#d5bbc5;font-size:13px;font-weight:400}
+.mixSample small,.mixRemove{margin-left:auto}
+.mixes .mixPlay,.mixEdit,.mixActions button:not(.gold),.mixLabels button:not(.gold){border-color:#aa708357;background:#1c111da6;font-size:14px}
+.mixPlay svg,.mixEdit svg,.mixes summary svg,.mixMain svg{color:var(--gold)}
+.mixPlay:disabled,.mixActions button:disabled{opacity:.5}
+.mixFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.whyMix{padding:4px 14px 14px;background:#160d155c;border-radius:8px}.suggestedRow small{display:block;overflow:hidden;text-overflow:ellipsis}
+.mixes label{font-size:14px;margin:10px 0;color:#ecd3dc;min-width:0}
+.mixes input[type=checkbox]{accent-color:var(--gold)}
+.mixes summary{cursor:pointer;font-weight:600;font-size:14px;padding:12px;background:#1c111da6;border-radius:8px;border:1px solid #aa708357}
+.mixes summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--gold);border-bottom:2px solid var(--gold);transform:rotate(45deg);margin-right:5px}
+.mixes details[open] summary::after{transform:rotate(225deg)}
+.mixes .tabs{margin:12px 0}
+.mixes .tabs button:last-child{flex:1}
+.mixActions{flex-wrap:wrap;margin-top:16px}
+.mixRemove{color:#ffadab}
+@container (max-width:520px){
+ .mixFields{grid-template-columns:1fr;gap:0}
+ .mixRow{gap:4px}.mixRow button{padding:7px;gap:6px}
+ .mixes h2{flex-wrap:wrap;font-size:16px}
+ .mixes .tabs{flex-wrap:wrap}
+}
+.mixes :focus-visible{outline:2px solid var(--gold);outline-offset:2px}

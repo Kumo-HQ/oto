@@ -155,3 +155,17 @@ Launch Oto.exe without arguments to show its window. Use `Oto.exe --control togg
 If Oto is closed, the command starts it and waits for the saved library to sync. Keep a login saved for automatic Navidrome playback. With no saved account the player starts in demo mode.
 
 To create Windows shortcuts for launchers such as Kuma, run `./New-Controls.ps1 -Executable "C:\Apps\Oto\Oto.exe"` with your installed path. Import the resulting files from the adjacent Controls folder as App shortcuts. Leave focus-existing-window disabled for playback actions.
+
+### Presets for local agents
+
+In **Presets**, combine individual songs and albums, then narrow the selection by search words, tags, moods or genres. Leave the collection empty to search the whole library. Choose a shuffle mode for each preset. Oto evaluates membership again when launching a mix. The current queue stays intact when you edit a preset.
+
+**Oto Recommend** is optional and off by default. It suggests up to four mixes from your tags and local listening history. Names and rules are stored per profile. Suggestions refresh on Monday, on manual refresh or when the library size changes by at least 20% and 10 tracks. Dismissals last until Monday. Select a name to preview, customize or dismiss it. Saved copies keep their own dynamic rules. No additional model or online recommendation service is required.
+
+While Oto is running, read the current port and token from `%LOCALAPPDATA%\music.oto.desktop\controller.json`. Keep the token private. Send JSON via POST to `http://127.0.0.1:<port>/controller` with the `x-oto-key` header set to the token. Browser origins are rejected.
+
+1. Send `{"action":"presets","query":"relaxing"}` to search names and keywords. Omit `query` to list all saved and enabled suggested mixes.
+2. Choose an entry with a positive `count` from the returned `presets` array. Use its exact `id` in `{"action":"playPreset","id":"<returned-id>"}`.
+3. A `queued` response acknowledges the command. Use `{"action":"status"}` to check playback. An unknown ID returns 404 and an empty preset returns 409.
+
+These controls provide discovery and playback. Changes to saved rules and recommendation preferences stay in the Oto editor.

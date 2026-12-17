@@ -4,6 +4,31 @@ use axum::{routing::post, Json};
 #[derive(Default)]
 pub struct Snapshot(Mutex<Value>);
 
+#[derive(Default)]
+pub struct Presets(Mutex<Vec<Value>>);
+
+#[tauri::command]
+pub fn publish_presets(state: tauri::State<Presets>, items: Vec<Value>) {
+    *state.0.lock().unwrap() = items;
+}
+
+fn search(items: &[Value], query: &str) -> Vec<Value> {
+    let q = query.trim().to_lowercase();
+    items
+        .iter()
+        .filter(|item| {
+            ["name", "keywords"].iter().any(|field| {
+                item[*field]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&q)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 #[tauri::command]
 pub fn publish_player(state: tauri::State<Snapshot>, mut player: Value) {
     let mut previous = state.0.lock().unwrap();
@@ -38,6 +63,23 @@ pub fn routes(app: tauri::AppHandle, port: u16) -> Router {
                 }
                 match body["action"].as_str() {
                     Some("status") => (),
+                    Some("presets") => {
+                        let state = app.state::<Presets>();
+                        let items = state.0.lock().unwrap();
+                        return Ok(Json(json!({"presets": search(&items, body["query"].as_str().unwrap_or(""))})));
+                    }
+                    Some("playPreset") => {
+                        let id = body["id"].as_str().ok_or(StatusCode::BAD_REQUEST)?;
+                        let state = app.state::<Presets>();
+                        let items = state.0.lock().unwrap();
+                        let item = items.iter().find(|v| v["id"] == id).ok_or(StatusCode::NOT_FOUND)?;
+                        if item["count"].as_u64().unwrap_or(0) == 0 { return Err(StatusCode::CONFLICT); }
+                        app.state::<Transport>().0.lock().unwrap().push(format!("preset:{id}"));
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.eval("window.dispatchEvent(new Event('oto-control'))");
+                        }
+                        return Ok(Json(json!({"queued": id})));
+                    }
                     Some(
                         action @ ("toggle" | "previous" | "next" | "mute" | "volume" | "seek"),
                     ) => {
@@ -77,4 +119,15 @@ pub fn routes(app: tauri::AppHandle, port: u16) -> Router {
             },
         ),
     )
+}
+
+#[test]
+fn find_presets_by_name_or_mood() {
+    let items = [
+        json!({"name":"Night","keywords":"relaxing calm"}),
+        json!({"name":"Day"}),
+    ];
+    assert_eq!(search(&items, "RELAX"), vec![items[0].clone()]);
+    assert_eq!(search(&items, "day"), vec![items[1].clone()]);
+    assert_eq!(search(&items, "").len(), 2);
 }

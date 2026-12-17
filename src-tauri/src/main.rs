@@ -342,6 +342,7 @@ fn main() {
                 ..Default::default()
             };
             app.manage(state.clone());
+            app.manage(controller::Presets::default());
             app.manage(controller::Snapshot::default());
             let controller = controller::routes(app.handle().clone(), state.port);
             tauri::async_runtime::spawn(async move {
@@ -424,6 +425,7 @@ fn main() {
             desktop::desktop_monitors,
             desktop::mini_action,
             desktop::mini_height,
+            controller::publish_presets,
             controller::publish_player,
             storage::local_profile,
             storage::save_local,
