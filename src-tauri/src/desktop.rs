@@ -16,7 +16,7 @@ pub fn refresh_layers(app: &AppHandle, restore: bool) {
     };
     let screen = main.current_monitor().ok().flatten();
     let hide = !restore && !main.is_minimized().unwrap_or(false);
-    for label in ["lyrics", "wave", "mini"] {
+    for label in ["lyrics", "wave", "mini", "island"] {
         let Some(layer) = app.get_webview_window(label) else {
             continue;
         };
@@ -98,7 +98,9 @@ pub async fn desktop_window(
     rect: Option<Placement>,
     moving: bool,
 ) -> Result<(), String> {
-    if window.label() != "main" || !matches!(view.as_str(), "mini" | "lyrics" | "wave") {
+    let island = cfg!(target_os = "macos") && view == "island";
+    if window.label() != "main" || !(island || matches!(view.as_str(), "mini" | "lyrics" | "wave"))
+    {
         return Err("Invalid desktop view".into());
     }
     configure(&app, &window, &view, enabled, editing, rect, moving).map_err(|e| e.to_string())?;
@@ -127,6 +129,7 @@ fn configure(
         return Ok(());
     }
     let mini = label == "mini";
+    let island = label == "island";
     let w = match existing {
         Some(w) if mini => return w.show(),
         Some(w) => w,
@@ -151,7 +154,7 @@ fn configure(
             .build()?,
     };
     if !mini && !moving {
-        w.set_ignore_cursor_events(!editing)?;
+        w.set_ignore_cursor_events(island || !editing)?;
     }
     let monitors = main.available_monitors()?;
     let chosen = rect.as_ref().and_then(|r| {
@@ -173,7 +176,10 @@ fn configure(
         let area = m.work_area();
         let px = |v: f64| (v * m.scale_factor()).round() as i32;
         let (aw, ah) = (area.size.width as i32, area.size.height as i32);
-        let (x, y, width, height) = if let Some(r) = rect {
+        let (x, y, width, height) = if island {
+            let width = px(620.).min(aw);
+            ((aw - width) / 2, px(4.), width, px(72.))
+        } else if let Some(r) = rect {
             (px(r.x), px(r.y), px(r.width), px(r.height))
         } else {
             (aw - px(392.), px(24.), px(368.), px(248.))
@@ -192,10 +198,42 @@ fn configure(
             w.set_size(size)?;
         }
     }
-    if moving {
-        Ok(())
-    } else {
-        w.show()
+    if !moving {
+        w.show()?;
+        #[cfg(target_os = "macos")]
+        if island {
+            let layer = w.clone();
+            w.run_on_main_thread(move || {
+                let Ok(ptr) = layer.ns_window() else { return };
+                // SAFETY: Tauri supplies the NSWindow for this live layer on AppKit's main thread.
+                if let Some(native) = unsafe { ptr.cast::<objc2_app_kit::NSWindow>().as_ref() } {
+                    configure_island(native);
+                }
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn configure_island(window: &objc2_app_kit::NSWindow) {
+    use objc2_app_kit::{NSStatusWindowLevel, NSWindowCollectionBehavior as Behavior};
+    window.setCollectionBehavior(
+        Behavior::CanJoinAllSpaces
+            | Behavior::FullScreenAuxiliary
+            | Behavior::Stationary
+            | Behavior::IgnoresCycle,
+    );
+    window.setLevel(NSStatusWindowLevel);
+    if let Some(screen) = window.screen() {
+        let screen_frame = screen.frame();
+        let visible = screen.visibleFrame();
+        let safe_top =
+            screen_frame.origin.y + screen_frame.size.height - screen.safeAreaInsets().top;
+        let mut point = screen_frame.origin;
+        point.x += (screen_frame.size.width - window.frame().size.width) / 2.0;
+        point.y = safe_top.min(visible.origin.y + visible.size.height) - 4.0;
+        window.setFrameTopLeftPoint(point);
     }
 }
 

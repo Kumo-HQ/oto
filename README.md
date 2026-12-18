@@ -160,6 +160,12 @@ The authenticated controller status includes `emotion` (tags, personal, primary,
 
 ## Desktop
 
+### Lyric Island on macOS
+
+Enable **Settings → Lyric Island** or choose **Toggle Lyric Island** from the Oto menu bar icon. The compact overlay sits at the top center of your chosen display, below the menu bar or camera. It leaves clicks available to the app beneath it. The five bars respond to the music. During instrumental passages the song title and artist appear instead of a timed line.
+
+Choose a display and optionally enable **Karaoke highlight**. Long lines scroll with the cue and Japanese readings follow your language settings. The island hides while paused and during Oto fullscreen lyrics on the same display. It works independently of the standard desktop lyrics overlay.
+
 ![Oto mini player on the left with separate karaoke lyrics and waveform overlays on the right](docs/desktop.png)
 
 Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray or open its macOS menu bar menu to toggle three independent features. They start off and Oto remembers your choices on this PC.

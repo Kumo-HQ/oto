@@ -390,8 +390,10 @@ fn main() {
                 .text("mini", "Toggle mini player")
                 .text("lyrics", "Toggle desktop lyrics")
                 .text("wave", "Toggle desktop waveform")
-                .text("edit", "Edit / lock overlays")
-                .separator()
+                .text("edit", "Edit / lock overlays");
+            #[cfg(target_os = "macos")]
+            let menu = menu.text("island", "Toggle Lyric Island");
+            let menu = menu.separator()
                 .text("quit", "Quit Oto")
                 .build()?;
             TrayIconBuilder::new()
@@ -401,7 +403,7 @@ fn main() {
                 .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => app.exit(0),
-                    part @ ("mini" | "lyrics" | "wave" | "edit") => desktop::toggle(app, part),
+                    part @ ("mini" | "lyrics" | "wave" | "edit" | "island") => desktop::toggle(app, part),
                     "show" => show(app),
                     "toggle" => {
                         if let Some(w) = app.get_webview_window("main") {

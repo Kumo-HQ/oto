@@ -2275,7 +2275,7 @@
     });
   }
   type Overlay = "lyrics" | "wave";
-  type Part = "mini" | Overlay;
+  type Part = "mini" | "island" | Overlay;
   type DisplayInfo = {
     id: string;
     current: boolean;
@@ -2353,6 +2353,9 @@
   }
 
   let desktop = {
+    island: false,
+    islandKaraoke: false,
+    islandMonitor: "",
     mini: false,
     lyrics: false,
     wave: false,
@@ -2382,7 +2385,18 @@
           view,
           enabled: desktop[view],
           editing,
-          rect: view === "mini" ? null : (boxes[view] ?? null),
+          rect:
+            view === "island"
+              ? {
+                  monitor: desktop.islandMonitor,
+                  x: 0,
+                  y: 0,
+                  width: 620,
+                  height: 72,
+                }
+              : view === "mini"
+                ? null
+                : (boxes[view] ?? null),
           moving,
         });
       } catch {
@@ -2399,6 +2413,7 @@
       for (const v of layers) if (desktop[v]) syncDesktop(v);
       return;
     }
+    if (part === "island" && !mac) return;
     desktop[part] = !desktop[part];
     if (!desktop.lyrics && !desktop.wave) {
       editing = false;
@@ -2415,6 +2430,10 @@
       const prefs = JSON.parse(localStorage.getItem("oto.desktop") || "{}");
       for (const key of ["mini", "lyrics", "wave", "top"] as const)
         desktop[key] = prefs[key] === true;
+      desktop.island = mac && prefs.island === true;
+      desktop.islandKaraoke = prefs.islandKaraoke === true;
+      desktop.islandMonitor =
+        typeof prefs.islandMonitor === "string" ? prefs.islandMonitor : "";
       desktop.fullKaraoke = prefs.fullKaraoke === true;
       desktop.karaoke = prefs.karaoke === true;
       desktop.miniKaraoke = (prefs.miniKaraoke ?? prefs.karaoke) === true;
@@ -2442,10 +2461,13 @@
     async function refreshDisplays() {
       const prev = JSON.stringify(displays);
       await screens();
-      if (prev !== JSON.stringify(displays))
+      if (prev !== JSON.stringify(displays)) {
         for (const v of layers) if (desktop[v]) syncDesktop(v);
+        if (desktop.island) syncDesktop("island");
+      }
     }
 
+    if (desktop.island) syncDesktop("island");
     syncDesktop("mini");
     const buffer = new Uint8Array(1024);
     bus.onmessage = ({ data }) => {
@@ -2490,12 +2512,22 @@
         return;
       }
       const view = data.request;
-      if (view !== "mini" && view !== "wave" && view !== "lyrics") return;
+      if (
+        view !== "mini" &&
+        view !== "wave" &&
+        view !== "lyrics" &&
+        view !== "island"
+      )
+        return;
       const t = audio.currentTime;
       const timed = view === "wave" ? [] : timedRows;
       const idx = timed.findLastIndex((l) => l.time <= t);
       const line = timed[idx]?.text || "";
       const bars: number[] = [];
+      if (view === "island" && playing && analyser) {
+        analyser.getByteFrequencyData(bins);
+        for (const index of [2, 6, 14, 32, 68]) bars.push(bins[index] / 255);
+      }
       if (
         (view === "wave" || (view === "mini" && desktop.miniLayout.wave)) &&
         playing &&
@@ -2514,7 +2546,8 @@
         effect,
         hasLyrics: timed.length > 0,
         editing,
-        box: view === "mini" ? null : boxes[view as Overlay],
+        box:
+          view === "mini" || view === "island" ? null : boxes[view as Overlay],
         idx,
         rows: [-2, -1, 0, 1, 2].map((offset) => ({
           id: idx + offset,
@@ -3488,7 +3521,12 @@
             </div>
             {#if isTauri()}
               {#snippet control(
-                id: Part | "karaoke" | "miniKaraoke" | "fullKaraoke",
+                id:
+                  | Part
+                  | "karaoke"
+                  | "miniKaraoke"
+                  | "fullKaraoke"
+                  | "islandKaraoke",
                 label: string,
                 icon: string,
               )}
@@ -3499,6 +3537,7 @@
                   onclick={() => {
                     if (
                       id === "karaoke" ||
+                      id === "islandKaraoke" ||
                       id === "miniKaraoke" ||
                       id === "fullKaraoke"
                     ) {
@@ -3530,6 +3569,52 @@
                   of each line.
                 </p>
               </div>
+              {#if mac}
+                <div
+                  class="desktopPrefs"
+                  role="group"
+                  aria-label="Lyric Island settings"
+                >
+                  <h2><Icon name="island" size={22} /> Lyric Island</h2>
+                  <div class="desktopOptions">
+                    {@render control("island", "Lyric Island", "island")}
+                    {#if desktop.island}
+                      {@render control(
+                        "islandKaraoke",
+                        "Karaoke highlight",
+                        "sound",
+                      )}
+                    {/if}
+                  </div>
+                  {#if desktop.island}
+                    <div class="displayRow">
+                      <label>
+                        <b><Icon name="monitor" size={16} /> Island display</b>
+                        <Dropdown
+                          value={desktop.islandMonitor}
+                          change={(id) => {
+                            desktop.islandMonitor = id;
+                            syncDesktop("island");
+                          }}
+                          options={[
+                            { value: "", label: "Oto’s display" },
+                            ...displays.map((m, i) => ({
+                              value: m.id,
+                              label:
+                                "Display " + (i + 1) + " · " + m.resolution,
+                            })),
+                          ]}
+                        />
+                      </label>
+                    </div>
+                  {/if}
+                  <p class="hint">
+                    Show the current lyric just below the camera or menu bar.
+                    The island lets clicks pass through and hides when playback
+                    pauses.
+                  </p>
+                </div>
+              {/if}
               <div
                 class="desktopPrefs miniPrefs"
                 role="group"

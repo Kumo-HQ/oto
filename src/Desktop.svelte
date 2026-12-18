@@ -20,7 +20,8 @@
   export let view: string;
   import { overlayEffect } from "./effects/overlay";
   let effect = "none";
-  const mini = view === "mini",
+  const island = view === "island",
+    mini = view === "mini",
     wave = view === "wave";
   type Box = {
     x: number;
@@ -36,6 +37,21 @@
   let rows: { id: number; text: string; offset: number; parts?: Part[] }[] = [];
   let start:
     { x: number; y: number; box: Box; resize: boolean; id: number } | undefined;
+  let overflow = 0;
+  function followLine(node: HTMLElement) {
+    const measure = () => {
+      overflow = Math.max(
+        0,
+        node.scrollWidth -
+          (node.parentElement?.clientWidth ?? node.scrollWidth),
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    if (node.parentElement) observer.observe(node.parentElement);
+    measure();
+    return { destroy: () => observer.disconnect() };
+  }
   function begin(e: PointerEvent) {
     if (
       !editing ||
@@ -122,7 +138,7 @@
       editing = d.editing;
       box = d.box;
       rows = d.rows;
-      karaoke = mini ? d.miniKaraoke : d.karaoke;
+      karaoke = island ? d.islandKaraoke : mini ? d.miniKaraoke : d.karaoke;
       prefs = mini ? d.miniStyle : d.overlayStyle;
       fraction = d.fraction;
       if (!editing) start = undefined;
@@ -145,10 +161,16 @@
         // Keep quiet recordings legible without changing playback gain.
         const peak = Math.max(0.22, ...d.bars);
         bars = d.bars.map((v: number) => (v <= 0.04 ? 0.06 : v / peak));
-      } else if (wave) bars = d.bars;
+      } else if (wave || island) bars = d.bars;
       timer = window.setTimeout(
         request,
-        playing ? ((mini && layout.wave) || wave || karaoke ? 40 : 90) : 180,
+        playing
+          ? (mini && layout.wave) || wave || karaoke
+            ? 40
+            : 90
+          : island
+            ? 450
+            : 180,
       );
     };
     request();
@@ -200,7 +222,37 @@
     {/each}
   </div>
 {/snippet}
-{#if mini}
+{#if island}
+  <div class="island" class:playing aria-label="Lyric Island">
+    <div class="pill">
+      <div class="levels" aria-hidden="true">
+        {#each [0, 1, 2, 3, 4] as i}<i
+            style:transform={"scaleY(" + (0.16 + (bars[i] || 0) * 0.84) + ")"}
+          ></i>{/each}
+      </div>
+      {#key title + ":" + rows[2]?.id + ":" + line}
+        <div class="islandLine">
+          <span
+            use:followLine
+            style:transform={"translateX(-" +
+              Math.round(
+                overflow * Math.max(0, Math.min(1, (fraction - 0.12) / 0.76)),
+              ) +
+              "px)"}
+            class:sweep={karaoke && !!line}
+            style:--progress={fraction * 100 + "%"}
+          >
+            {#if line}
+              <ReadingText text={line} parts={rows[2]?.parts} />
+            {:else}
+              {title}{artist ? " · " + artist : ""}
+            {/if}
+          </span>
+        </div>
+      {/key}
+    </div>
+  </div>
+{:else if mini}
   <div
     class="mini"
     use:fitPlayer
@@ -293,6 +345,86 @@
 {/if}
 
 <style>
+  .island {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 2px 10px;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+    transform-origin: top;
+    transition:
+      opacity 220ms ease,
+      transform 280ms ease;
+  }
+  .island.playing {
+    opacity: 1;
+    transform: none;
+  }
+  .pill {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 100%;
+    background: #09080bf7;
+    color: #fff3e4;
+    padding: 7px 21px 7px 17px;
+    box-sizing: border-box;
+    min-height: 42px;
+    border: 1px solid #ffffff24;
+    border-radius: 28px;
+    box-shadow: 0 3px 8px #0005;
+  }
+  .levels {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .levels i {
+    width: 3px;
+    height: 16px;
+    background: #ffb563;
+    transition: transform 95ms linear;
+  }
+  .levels i:nth-child(even) {
+    height: 20px;
+  }
+  .islandLine {
+    min-width: 0;
+    overflow: hidden;
+    font:
+      600 16px/1.45 -apple-system,
+      system-ui,
+      sans-serif;
+    animation: rise 0.24s ease-out;
+  }
+  .islandLine span {
+    display: block;
+    width: max-content;
+    white-space: nowrap;
+    transition: transform 95ms linear;
+  }
+  .islandLine :global(rt) {
+    color: #ffc483;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(7px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .island {
+      transition: none;
+    }
+    .levels i,
+    .islandLine,
+    .islandLine span {
+      animation: none;
+      transition: none;
+    }
+  }
   .particles {
     position: absolute;
     inset: 0;
