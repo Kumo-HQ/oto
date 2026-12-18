@@ -38,15 +38,14 @@ pub fn sync_layers(app: &AppHandle, restore: bool, focus_change: Option<bool>) {
             .is_some_and(|(a, b)| a.position() == b.position());
         let focused =
             label != "island" || focus_change.unwrap_or_else(|| main.is_focused().unwrap_or(false));
-        if suppress_layer(label, hide, same, focused) {
-            let _ = layer.hide();
-            continue;
-        }
+        let suppressed = suppress_layer(label, hide, same, focused);
         #[cfg(target_os = "macos")]
         if label == "island" {
-            if focus_change == Some(false) || !layer.is_visible().unwrap_or(true) {
-                let _ = present_island(&layer);
-            }
+            let _ = layer.run_on_main_thread(move || set_panel_visible(!suppressed));
+            continue;
+        }
+        if suppressed {
+            let _ = layer.hide();
             continue;
         }
         if !layer.is_visible().unwrap_or(true) {
@@ -147,6 +146,21 @@ fn configure(
     }
     if !enabled {
         if let Some(w) = existing {
+            #[cfg(target_os = "macos")]
+            if label == "island" {
+                let layer = w.clone();
+                return w.run_on_main_thread(move || {
+                    if let Ok(ptr) = layer.ns_window() {
+                        // SAFETY: the host is still live on AppKit's main thread.
+                        if let Some(host) =
+                            unsafe { ptr.cast::<objc2_app_kit::NSWindow>().as_ref() }
+                        {
+                            detach_island(host);
+                        }
+                    }
+                    let _ = layer.destroy();
+                });
+            }
             w.destroy()?;
         }
         return Ok(());
@@ -244,7 +258,71 @@ fn present_island(w: &WebviewWindow) -> tauri::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn configure_island(window: &objc2_app_kit::NSWindow) {
+thread_local! {
+    // Only accessed on AppKit's main thread. The hidden Tauri window owns
+    // the webview lifecycle, while the panel hosts its view during playback.
+    static ISLAND_PANEL: std::cell::RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSPanel>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "macos")]
+fn set_panel_visible(visible: bool) {
+    if let Some(panel) = ISLAND_PANEL.with_borrow(Clone::clone) {
+        if visible {
+            panel.orderFrontRegardless();
+        } else {
+            panel.orderOut(None);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn detach_island(host: &objc2_app_kit::NSWindow) {
+    if let Some(panel) = ISLAND_PANEL.take() {
+        panel.orderOut(None);
+        let content = panel.contentView();
+        panel.setContentView(None);
+        host.setContentView(content.as_deref());
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn configure_island(host: &objc2_app_kit::NSWindow) {
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::{NSBackingStoreType, NSColor, NSPanel, NSWindowStyleMask};
+    island_frame(host);
+    if let Some(panel) = ISLAND_PANEL.with_borrow(Clone::clone) {
+        panel.setFrame_display(host.frame(), true);
+        panel.orderFrontRegardless();
+        return;
+    }
+    let Some(content) = host.contentView() else {
+        return;
+    };
+    // NonactivatingPanel must be set at creation for foreign fullscreen Spaces.
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(host.mtm()),
+        host.frame(),
+        NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    // SAFETY: the retained panel is released by detach_island, never by AppKit.
+    unsafe { panel.setReleasedWhenClosed(false) };
+    panel.setFloatingPanel(true);
+    panel.setBecomesKeyOnlyIfNeeded(true);
+    panel.setIgnoresMouseEvents(true);
+    panel.setOpaque(false);
+    panel.setHasShadow(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    host.setContentView(None);
+    panel.setContentView(Some(&content));
+    configure_panel(&panel);
+    ISLAND_PANEL.set(Some(panel));
+}
+
+#[cfg(target_os = "macos")]
+fn configure_panel(window: &objc2_app_kit::NSWindow) {
     use objc2_app_kit::{NSStatusWindowLevel, NSWindowCollectionBehavior as Behavior};
     let mut behavior = Behavior::CanJoinAllSpaces
         | Behavior::FullScreenAuxiliary
@@ -308,14 +386,10 @@ pub async fn island_state(window: WebviewWindow) -> Option<(f64, bool)> {
     #[cfg(target_os = "macos")]
     {
         let (send, receive) = tokio::sync::oneshot::channel();
-        let layer = window.clone();
         window
             .run_on_main_thread(move || {
-                let Ok(ptr) = layer.ns_window() else { return };
-                // SAFETY: the retained layer owns this NSWindow on AppKit's main thread.
-                if let Some(native) = unsafe { ptr.cast::<objc2_app_kit::NSWindow>().as_ref() } {
-                    let _ = send.send(island_frame(native));
-                }
+                let panel = ISLAND_PANEL.with_borrow(Clone::clone);
+                let _ = send.send(panel.as_deref().and_then(|p| island_frame(p)));
             })
             .ok()?;
         receive.await.ok().flatten()
