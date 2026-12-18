@@ -2640,6 +2640,7 @@ dependencies = [
  "httpdate",
  "keyring",
  "md5",
+ "objc2",
  "objc2-app-kit",
  "reqwest 0.12.28",
  "rusqlite",

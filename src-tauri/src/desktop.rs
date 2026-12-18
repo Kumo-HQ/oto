@@ -7,16 +7,28 @@ use tauri::{
 static LYRICS_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn refresh_layers(app: &AppHandle, restore: bool) {
+    sync_layers(app, restore, None);
+}
+
+fn suppress_layer(label: &str, fullscreen: bool, same: bool, focused: bool) -> bool {
+    fullscreen && same && (label != "island" || focused)
+}
+
+pub fn sync_layers(app: &AppHandle, restore: bool, focus_change: Option<bool>) {
     use std::sync::atomic::Ordering;
-    if !restore && !LYRICS_FULLSCREEN.load(Ordering::Relaxed) {
+    let fullscreen = !restore && LYRICS_FULLSCREEN.load(Ordering::Relaxed);
+    if focus_change.is_none() && !restore && !fullscreen {
         return;
     }
     let Some(main) = app.get_webview_window("main") else {
         return;
     };
     let screen = main.current_monitor().ok().flatten();
-    let hide = !restore && !main.is_minimized().unwrap_or(false);
+    let hide = fullscreen && !main.is_minimized().unwrap_or(false);
     for label in ["lyrics", "wave", "mini", "island"] {
+        if focus_change.is_some() && label != "island" {
+            continue;
+        }
         let Some(layer) = app.get_webview_window(label) else {
             continue;
         };
@@ -24,9 +36,20 @@ pub fn refresh_layers(app: &AppHandle, restore: bool) {
             .as_ref()
             .zip(layer.current_monitor().ok().flatten().as_ref())
             .is_some_and(|(a, b)| a.position() == b.position());
-        if hide && same {
+        let focused =
+            label != "island" || focus_change.unwrap_or_else(|| main.is_focused().unwrap_or(false));
+        if suppress_layer(label, hide, same, focused) {
             let _ = layer.hide();
-        } else if !layer.is_visible().unwrap_or(true) {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if label == "island" {
+            if focus_change == Some(false) || !layer.is_visible().unwrap_or(true) {
+                let _ = present_island(&layer);
+            }
+            continue;
+        }
+        if !layer.is_visible().unwrap_or(true) {
             let _ = layer.show();
         }
     }
@@ -199,34 +222,45 @@ fn configure(
         }
     }
     if !moving {
-        w.show()?;
         #[cfg(target_os = "macos")]
         if island {
-            let layer = w.clone();
-            w.run_on_main_thread(move || {
-                let Ok(ptr) = layer.ns_window() else { return };
-                // SAFETY: Tauri supplies the NSWindow for this live layer on AppKit's main thread.
-                if let Some(native) = unsafe { ptr.cast::<objc2_app_kit::NSWindow>().as_ref() } {
-                    configure_island(native);
-                }
-            })?;
+            return present_island(&w);
         }
+        w.show()?;
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
+fn present_island(w: &WebviewWindow) -> tauri::Result<()> {
+    let layer = w.clone();
+    w.run_on_main_thread(move || {
+        let Ok(ptr) = layer.ns_window() else { return };
+        // SAFETY: Tauri supplies the NSWindow for this live layer on AppKit's main thread.
+        if let Some(native) = unsafe { ptr.cast::<objc2_app_kit::NSWindow>().as_ref() } {
+            configure_island(native);
+        }
+    })
+}
+
+#[cfg(target_os = "macos")]
 fn configure_island(window: &objc2_app_kit::NSWindow) {
     use objc2_app_kit::{NSStatusWindowLevel, NSWindowCollectionBehavior as Behavior};
-    window.setCollectionBehavior(
-        Behavior::CanJoinAllSpaces
-            | Behavior::FullScreenAuxiliary
-            | Behavior::Stationary
-            | Behavior::IgnoresCycle,
-    );
+    let mut behavior = Behavior::CanJoinAllSpaces
+        | Behavior::FullScreenAuxiliary
+        | Behavior::Stationary
+        | Behavior::IgnoresCycle;
+    if objc2::available!(macos = 13.0) {
+        behavior |= Behavior::CanJoinAllApplications;
+    }
+    window.setCollectionBehavior(behavior);
+    window.setHidesOnDeactivate(false);
+    window.setCanHide(false);
     // Draw in the menu bar band, above its background but below pop-up menus.
     window.setLevel(NSStatusWindowLevel + 1);
     island_frame(window);
+    // Show the overlay without activating Oto or taking keyboard focus.
+    window.orderFrontRegardless();
 }
 
 #[cfg(target_os = "macos")]
@@ -322,4 +356,13 @@ pub fn mini_height(window: WebviewWindow, height: u32) -> tauri::Result<()> {
         window.set_size(PhysicalSize::new(size.width, h))?;
     }
     Ok(())
+}
+
+#[test]
+fn island_only_yields_to_focused_fullscreen_lyrics_on_its_display() {
+    assert!(suppress_layer("island", true, true, true));
+    assert!(!suppress_layer("island", true, true, false));
+    assert!(!suppress_layer("island", true, false, true));
+    assert!(!suppress_layer("island", false, true, true));
+    assert!(suppress_layer("wave", true, true, false));
 }

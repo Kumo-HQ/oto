@@ -428,6 +428,10 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if let ("main", tauri::WindowEvent::Focused(focused)) = (window.label(), event) {
+                desktop::sync_layers(window.app_handle(), false, Some(*focused));
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 desktop::refresh_layers(window.app_handle(), false);
             }
