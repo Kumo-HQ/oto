@@ -27,6 +27,7 @@ export type Status = { state: SyncState; detail?: string };
 export type UploadKind = "discovered" | "edited";
 export type UploadOptions = Record<UploadKind, boolean> & {
   emotions?: boolean;
+  furigana?: boolean;
 };
 export type Proof = {
   path: string;

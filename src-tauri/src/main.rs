@@ -422,6 +422,7 @@ fn main() {
             emotions::install_analyzer,
             emotions::analyze_emotion,
             bridge::bridge_config,
+            bridge::bridge_metadata,
             bridge::bridge_path,
             bridge::bridge_resolve,
             bridge::bridge_sync,

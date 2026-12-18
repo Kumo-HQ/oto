@@ -13,6 +13,193 @@
   import AudioStudio from "./AudioStudio.svelte";
   import Studio from "./Studio.svelte";
   import { applyTiming, retime, type Cuts } from "./timing";
+  import { cueReadings } from "./japanese";
+  import { exchangeReading } from "./metadata";
+  import LanguageSettings from "./LanguageSettings.svelte";
+  import { japanese, type Reading, type Preference } from "./japanese";
+  let furigana = false,
+    japaneseMode: Preference = "auto",
+    languageStatus = "";
+  let readings: Reading | undefined;
+  let dictionary: Worker | undefined,
+    requestNumber = 0;
+  let modeVersion = 0,
+    idleDictionary = 0;
+  function releaseDictionary() {
+    clearTimeout(idleDictionary);
+    dictionary?.terminate();
+    dictionary = undefined;
+  }
+  function cachedReading(owner: Profile | undefined, id: string) {
+    return owner?.read("jp:reading:" + id) as Reading | undefined;
+  }
+  function setLanguage(enabled: boolean) {
+    furigana = enabled;
+    profile?.save({ "jp:enabled": JSON.stringify(enabled) });
+  }
+  function setMode(mode: Preference) {
+    profile?.save({ ["jp:mode:" + song.id]: JSON.stringify(mode) });
+    modeVersion++;
+  }
+  $: japaneseMode = readMode(profile, song.id, modeVersion);
+  function readMode(
+    owner: Profile | undefined,
+    id: string,
+    _version: number,
+  ): Preference {
+    return owner?.read("jp:mode:" + id) || "auto";
+  }
+  $: syncReadings =
+    !!uploads.furigana &&
+    !!media &&
+    isTauri() &&
+    playedRevision === revision &&
+    !rejected;
+  $: void prepareReadings(
+    profile,
+    song,
+    originalLines,
+    furigana,
+    japaneseMode,
+    syncReadings,
+  );
+  async function prepareReadings(
+    owner: Profile | undefined,
+    track: Track,
+    lines: Line[],
+    enabled: boolean,
+    mode: Preference,
+    syncEnabled: boolean,
+  ) {
+    const id = ++requestNumber;
+    if (dictionary && !idleDictionary)
+      idleDictionary = window.setTimeout(releaseDictionary, 60000);
+    readings = undefined;
+    if (!enabled || !owner) {
+      releaseDictionary();
+      return;
+    }
+    const texts = lines.map((l) => l.text);
+    if (!japanese([track.title, ...texts].join("\n"), mode)) {
+      languageStatus =
+        mode === "off"
+          ? "Hidden for this song."
+          : "No clear Japanese kana detected.";
+      return;
+    }
+    const saved = cachedReading(owner, track.id);
+    const cached =
+      saved?.title === track.title &&
+      saved.lines.length === texts.length &&
+      saved.lines.every(
+        (parts, i) => parts.map((p) => p.text).join("") === texts[i],
+      );
+    if (cached) {
+      readings = saved;
+      languageStatus = "Using saved readings.";
+    }
+    let syncError = "";
+    let target = "";
+    const active = () =>
+      id === requestNumber &&
+      owner === profile &&
+      track.id === song.id &&
+      furigana &&
+      !!uploads.furigana &&
+      playedRevision === revision;
+    async function exchange(local?: Reading) {
+      if (!syncEnabled || !active() || syncError) return false;
+      try {
+        if (!target) {
+          const config = await invoke<{ url: string; prefix: string } | null>(
+            "bridge_config",
+            { config: null, forget: false },
+          );
+          if (!config) throw Error("Connect Oto Bridge in Settings.");
+          target = JSON.stringify([config.url, config.prefix]);
+        }
+        const result = await exchangeReading(
+          track.title,
+          texts,
+          (key, data) =>
+            invoke("bridge_metadata", { target, metadata: { ...key, data } }),
+          active,
+          local,
+        );
+        if (!result || !active()) return false;
+        readings = result.reading;
+        if (!local || JSON.stringify(result.reading) !== JSON.stringify(local))
+          owner?.save({
+            ["jp:reading:" + track.id]: JSON.stringify(result.reading),
+          });
+        languageStatus = result.created
+          ? "Synced to Oto Bridge."
+          : local
+            ? "Verified on Oto Bridge."
+            : "Loaded from Oto Bridge.";
+        return true;
+      } catch (e) {
+        if (active()) {
+          syncError =
+            "Local only. " + (e instanceof Error ? e.message : String(e));
+          languageStatus = syncError;
+        }
+        return false;
+      }
+    }
+    if (syncEnabled && lines.length) {
+      languageStatus = "Checking Oto Bridge…";
+      if ((await exchange(cached ? saved : undefined)) || id !== requestNumber)
+        return;
+    }
+    if (cached) return;
+    languageStatus = syncError || "Preparing readings on this PC…";
+    const fail = () => {
+      if (id !== requestNumber) return;
+      languageStatus =
+        "The Japanese dictionary could not load. Turn Furigana off and on to retry.";
+      releaseDictionary();
+    };
+    try {
+      clearTimeout(idleDictionary);
+      idleDictionary = 0;
+      dictionary ??= new Worker(
+        new URL("./japanese.worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      dictionary.onerror = fail;
+      dictionary.onmessage = ({ data }) => {
+        if (data.id !== id || id !== requestNumber || owner !== profile) return;
+        if (!data.result) {
+          fail();
+          return;
+        }
+        idleDictionary = window.setTimeout(releaseDictionary, 60000);
+        readings = data.result;
+        owner.save({ ["jp:reading:" + track.id]: JSON.stringify(data.result) });
+        languageStatus = syncError || "Readings ready.";
+        if (syncEnabled && lines.length && !syncError) {
+          languageStatus = "Saving readings to Oto Bridge…";
+          void exchange(data.result);
+        }
+      };
+      dictionary.postMessage({ id, title: track.title, texts });
+    } catch {
+      fail();
+    }
+  }
+  function searchReadings(t: Track) {
+    if (
+      !furigana ||
+      profile?.read("jp:mode:" + t.id) === "off" ||
+      profile?.read("lyrics:rejected:" + t.id)
+    )
+      return;
+    const saved = cachedReading(profile, t.id);
+    return saved?.title === t.title ? saved : undefined;
+  }
+  onMount(() => releaseDictionary);
+
   import Lyrics from "./Lyrics.svelte";
   import FullLyrics from "./FullLyrics.svelte";
 
@@ -825,6 +1012,17 @@
   $: originalLines = parseLyrics(source);
   $: lines = retime(originalLines, cuts);
   $: lyrics = applyTiming(lines, timing);
+  $: timedRows = lyrics
+    .map((l, i) => ({ ...l, index: i, parts: readings?.lines[i] }))
+    .filter((l) => l.time >= 0);
+  $: visibleCues = timedRows.filter(
+    (l) =>
+      l.index >= Math.max(0, current - 6) && l.index < Math.max(0, current) + 7,
+  );
+  $: cueIndex = visibleCues.findIndex((l) => l.index === current);
+  $: furiganaCues = readings
+    ? visibleCues.map((l) => cueReadings(l.text, l.parts))
+    : undefined;
   function saveTiming() {
     profile?.save({
       ["lyrics:timing:" + song.id]: JSON.stringify(timing),
@@ -1007,10 +1205,15 @@
       publish();
       return { ok: true, revision, repeatOne, repeat, shuffled };
     }
-    const matches = lookupMusic(req, library, searchTags, (t) =>
-      profile?.docs["lyrics:rejected:" + t.id] === "true"
-        ? ""
-        : profile?.docs["lyrics:" + t.id] || "",
+    const matches = lookupMusic(
+      req,
+      library,
+      searchTags,
+      (t) =>
+        profile?.docs["lyrics:rejected:" + t.id] === "true"
+          ? ""
+          : profile?.docs["lyrics:" + t.id] || "",
+      furigana ? searchReadings : undefined,
     );
     if (req.action === "searchLibrary")
       return {
@@ -1168,8 +1371,10 @@
     uploads = {
       discovered: storedUploads?.discovered === true,
       emotions: storedUploads?.emotions === true,
+      furigana: storedUploads?.furigana === true,
       edited: storedUploads?.edited === true,
     };
+    furigana = next.read("jp:enabled") === true;
     automatic = next.read("autoLyrics") === true;
     prepareLyrics = next.read("prepareLyrics") === true;
     prepareMood = next.read("prepareMood") === true;
@@ -1814,10 +2019,9 @@
       queueLength: queue.length,
       positionMs: Math.round(audio.currentTime * 1000),
       revision,
-      cues: lyrics
-        .slice(Math.max(0, current - 6), Math.max(0, current) + 7)
-        .filter((line) => line.time >= 0)
-        .map((line) => [line.time, line.text.slice(0, 160)]),
+      cues: visibleCues.map((line) => [line.time, line.text.slice(0, 160)]),
+      cueIndex,
+      furigana: furiganaCues,
       spectrum: spectrum(),
       emotion: { ...emotion, personal: tags[song.id] || [] },
       atmosphere: { effect, palette, enabled: atmosphere },
@@ -2057,7 +2261,7 @@
       const view = data.request;
       if (view !== "mini" && view !== "wave" && view !== "lyrics") return;
       const t = audio.currentTime;
-      const timed = view === "wave" ? [] : lyrics.filter((l) => l.time >= 0);
+      const timed = view === "wave" ? [] : timedRows;
       const idx = timed.findLastIndex((l) => l.time <= t);
       const line = timed[idx]?.text || "";
       const bars: number[] = [];
@@ -2084,6 +2288,7 @@
         rows: [-2, -1, 0, 1, 2].map((offset) => ({
           id: idx + offset,
           text: timed[idx + offset]?.text || "",
+          parts: timed[idx + offset]?.parts,
           offset,
         })),
         fraction:
@@ -2269,6 +2474,7 @@
   />{/if}
 {#if fullLyrics}
   <FullLyrics
+    rubyLines={readings?.lines}
     karaoke={desktop.fullKaraoke}
     toggleKaraoke={() => {
       desktop.fullKaraoke = !desktop.fullKaraoke;
@@ -2503,7 +2709,12 @@
                 </div>{/if}
               {#if lyrics.length && !reviewing}
                 {#if !fullLyrics}
-                  {#key source}<Lyrics {lyrics} {current} {seek} />{/key}
+                  {#key source}<Lyrics
+                      {lyrics}
+                      {current}
+                      {seek}
+                      rubyLines={readings?.lines}
+                    />{/key}
                 {/if}
                 <button
                   class="enterLyrics"
@@ -2653,6 +2864,7 @@
         {:else if page === "Lyrics Studio"}
           {#key revision}
             <Studio
+              rubyLines={readings?.lines}
               {sync}
               publishEvent={publisher(revision)}
               connected={!!media}
@@ -2679,6 +2891,20 @@
               back={() => go("Now Playing")}
             />
           {/key}
+        {:else if page === "Language settings"}
+          <LanguageSettings
+            syncEnabled={!!uploads.furigana}
+            setSync={(value) =>
+              configureUploads({ ...uploads, furigana: value })}
+            connected={!!media && isTauri()}
+            enabled={furigana}
+            mode={japaneseMode}
+            status={languageStatus}
+            title={song.title}
+            change={setLanguage}
+            select={setMode}
+            back={() => go("Settings")}
+          />
         {:else if page === "Settings"}
           <div class="preferences">
             <div
@@ -3165,6 +3391,11 @@
             {/if}
             <div>
               <h2><Icon name="Lyrics Studio" size={19} /> Lyrics</h2>
+              <button class="effect" onclick={() => go("Language settings")}>
+                <Icon name="Lyrics Studio" size={19} /><strong>
+                  Language settings
+                </strong><span>Japanese →</span>
+              </button>
               <label>
                 <input
                   type="checkbox"

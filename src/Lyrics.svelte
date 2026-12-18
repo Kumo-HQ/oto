@@ -1,4 +1,7 @@
 <script lang="ts">
+  import ReadingText from "./ReadingText.svelte";
+  import type { Part } from "./japanese";
+  export let rubyLines: Part[][] | undefined = undefined;
   import { onMount } from "svelte";
   export let lyrics: { time: number; text: string }[];
   export let current: number;
@@ -99,6 +102,9 @@
   }
 </script>
 
+{#snippet words(text: string, index: number)}
+  <ReadingText {text} parts={rubyLines?.[index]} />
+{/snippet}
 <div
   class="lyrics"
   class:timed
@@ -126,8 +132,10 @@
         onclick={(e) => tap(e, line.time)}
       >
         {#if karaokeAudio && current === i && preview < 0 && line.time >= 0}
-          <span class="sweep" use:highlight={karaokeAudio}>{line.text}</span>
-        {:else}{line.text}{/if}
+          <span class="sweep" use:highlight={karaokeAudio}>
+            {@render words(line.text, i)}
+          </span>
+        {:else}{@render words(line.text, i)}{/if}
       </button>
     {/each}
   </div>
@@ -186,6 +194,11 @@
   .sheet button.lit {
     color: var(--gold);
     text-shadow: 0 0 18px #ffaa3940;
+  }
+  .sweep:has(:global(ruby)) {
+    display: inline-block;
+    padding-top: 0.65em;
+    margin-top: -0.65em;
   }
   .sweep {
     background: linear-gradient(

@@ -7,6 +7,8 @@
   import Publish from "./Publish.svelte";
   export let connected = false;
   import Disc from "./Disc.svelte";
+  import type { Part } from "./japanese";
+  export let rubyLines: Part[][] | undefined;
   import Lyrics from "./Lyrics.svelte";
   import { stamp, type Track } from "./music";
   import { appendMark, dragOffset, moveBoundary, type Cuts } from "./timing";
@@ -241,7 +243,7 @@
         <div>{lines[marks.length + 1]?.text || ""}</div>
       </div>
     {:else if timed.length}
-      <Lyrics lyrics={preview} {current} {seek} />
+      <Lyrics {rubyLines} lyrics={preview} {current} {seek} />
     {:else}
       <div class="empty">
         <p>Find lyrics in Now Playing to start timing.</p>

@@ -85,6 +85,9 @@ fn emotion_conflict(body: &str) -> String {
 }
 
 async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Value, String> {
+    let metadata = payload
+        .as_ref()
+        .is_some_and(|body| body.get("feature").is_some());
     let audio = payload
         .as_ref()
         .is_some_and(|body| body.get("action").is_some());
@@ -104,6 +107,7 @@ async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Valu
     let base = url.as_str().trim_end_matches('/');
     let req = match payload {
         None => client.get(format!("{base}/health")),
+        Some(body) if metadata => client.post(format!("{base}/v1/metadata")).json(&body),
         Some(body) if audio => client.post(format!("{base}/v1/audio")).json(&body),
         Some(body) if emotions => client.post(format!("{base}/v1/emotions")).json(&body),
         Some(body) if body.get("sha256").is_some() => {
@@ -119,6 +123,8 @@ async fn send(c: &Config, payload: Option<Value>, emotions: bool) -> Result<Valu
             .json()
             .await
             .map_err(|_| "Unexpected bridge response.".into()),
+        404 if metadata => Err("Update Oto Bridge to 0.6.0 or later.".into()),
+        413 if metadata => Err("Reading data is too large to sync.".into()),
         404 if audio => Err("Update Oto Bridge to a build with Audio Studio.".into()),
         403 if audio => Err("Enable OTO_ENABLE_AUDIO=true in Oto Bridge.".into()),
         400 | 409 | 422 if audio => Err(response
@@ -402,4 +408,22 @@ pub async fn bridge_audio(
         return Err("Bridge configuration changed. Preview again.".into());
     }
     request(&c, Some(edit)).await
+}
+
+#[tauri::command]
+pub async fn bridge_metadata(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+    target: String,
+    metadata: Value,
+) -> Result<Value, String> {
+    let s = session(&state)?;
+    let c = read(&entry(&app, &s)?)?;
+    if serde_json::to_string(&[&c.url, &c.prefix]).unwrap() != target
+        || !metadata["feature"].is_string()
+        || metadata.get("action").is_some()
+    {
+        return Err("Bridge configuration changed. Retry metadata sync.".into());
+    }
+    request(&c, Some(metadata)).await
 }

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Part } from "./japanese";
+  export let rubyLines: Part[][] | undefined;
   import Icon from "./Icon.svelte";
   import Lyrics from "./Lyrics.svelte";
   export let karaoke: boolean,
@@ -23,6 +25,7 @@
   <div class="songHeading"><strong>{title}</strong><span>{artist}</span></div>
   {#if lyrics.length}
     <Lyrics
+      {rubyLines}
       {lyrics}
       {current}
       {seek}

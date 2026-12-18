@@ -1,3 +1,4 @@
+import { kanaMatch, type Reading } from "./japanese.ts";
 import { albumKey, shuffle, type Track } from "./music.ts";
 
 type Kind = "artist" | "album" | "song" | "lyrics" | "mood" | "library";
@@ -52,10 +53,12 @@ export function searchLibrary(
   library: Track[],
   tags: Record<string, string[]>,
   lyrics: (track: Track) => string,
+  reading?: (track: Track) => Reading | undefined,
 ) {
   const q = norm(req.query || ""),
     artist = norm(req.artist || ""),
     kind = req.kind || "auto";
+  const useKana = reading && /[ぁ-ゖァ-ヺ]/u.test(q) && q.length >= 2;
   const found = new Map<string, Choice>();
   // The private controller can enumerate names for speech matching. Never
   // enumerate lyric text or allow a blank playback selection.
@@ -115,7 +118,15 @@ export function searchLibrary(
         score(t.album, q),
       );
     if (kind === "song" || kind === "auto")
-      add(t, "song", t.id, t.title, t.artist, score(t.title, q));
+      add(
+        t,
+        "song",
+        t.id,
+        t.title,
+        t.artist,
+        score(t.title, q) ||
+          (useKana && kanaMatch(reading(t)?.kana || "", q) ? 90 : 0),
+      );
     if (kind === "mood" || kind === "auto") {
       const labels = [
         ...(tags[t.id] || []),
@@ -133,11 +144,16 @@ export function searchLibrary(
   }
   if (
     kind === "lyrics" ||
-    ((kind === "song" || kind === "auto") && !found.size && q.length >= 6)
+    ((kind === "song" || kind === "auto") &&
+      !found.size &&
+      (q.length >= 6 || useKana))
   ) {
     for (const t of library) {
       if (artist && !artists(t).some((n) => norm(n) === artist)) continue;
-      if (norm(lyrics(t).replace(/\[[^\]]*\]/g, " ")).includes(q))
+      if (
+        norm(lyrics(t).replace(/\[[^\]]*\]/g, " ")).includes(q) ||
+        (useKana && kanaMatch(reading(t)?.search || "", q))
+      )
         add(t, "lyrics", t.id, t.title, t.artist, 100);
     }
   }

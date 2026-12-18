@@ -151,6 +151,18 @@ In **Now Playing**, open **Change version** and choose **No version is correct**
 
 Rejection alone leaves the server untouched. For a recorded upload, **Undo server upload** lets you review the audio path and restore the previous LRC or archive a newly created LRC (Bridge 0.3.0 or later). **Restore archived upload** reverses that server action. Changed files are protected. Allow Navidrome time to rescan.
 
+### Japanese readings
+
+Open **Settings → Lyrics → Language settings** to enable **Furigana**. This is off by default. Oto shows hiragana above kanji in Now Playing, fullscreen, the Lyrics Studio preview, the mini player and the desktop lyrics overlay. Karaoke highlighting includes the readings. Auto looks for kana in the title and lyrics. Use **Always show** for a kanji-only song or **Always hide** to correct a false match.
+
+Oto uses the bundled [Kuromoji dictionary and tokenizer](https://github.com/faanau/kuromoji-js) offline. The dictionary loads on demand. Readings are estimates and may differ from an artist’s pronunciation. Oto caches them for the current profile without editing lyric files. The local player status includes an optional `furigana` array aligned with `cues`. Each entry contains ranges of the form `[start, end, reading]` using UTF-16 offsets with an exclusive end. `cueIndex` identifies the active cue, or -1 before the first line. The local search API can match kana against previously analyzed titles and lyrics when Furigana is enabled. For example, use `{"action":"searchLibrary","kind":"song","query":"やさしいすいせい"}` to find 優しい彗星. No voice recording is required.
+
+#### Share readings between computers
+
+Connect each PC to the same [Oto Bridge v0.6.0 or later](https://github.com/Kumo-HQ/oto-bridge#supplementary-metadata-060). Under **Settings → Lyrics → Language settings → Japanese**, enable **Furigana** and **Auto-sync Furigana**. Both are off by default. Play the track, then check Language settings for its sync status.
+
+Oto shares the title reading, Japanese reading ranges and a fingerprint of the title and lyric text. The Bridge stores these under its existing backup mount. The original song and lyrics must still be available on the other PC. Exact matches reuse the first stored readings. Timing changes keep the same key, while title or text changes start a new record. Per-song display preferences stay local. If the Bridge is unavailable, Oto uses local readings and tries again on subsequent playback.
+
 ## Fullscreen lyrics
 
 Move Oto to the monitor you want to use. In **Now Playing**, select **Fullscreen lyrics** in the bottom-right corner of the lyrics panel. The current line stays centered as the song plays, with the song title and artist above it. Dynamic atmosphere stays visible when enabled.

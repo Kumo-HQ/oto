@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ReadingText from "./ReadingText.svelte";
+  import type { Part } from "./japanese";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { miniLayout } from "./mini";
@@ -16,7 +18,7 @@
   let prefs = wavePrefs();
   import Icon from "./Icon.svelte";
   export let view: string;
-  import {overlayEffect} from "./effects/overlay";
+  import { overlayEffect } from "./effects/overlay";
   let effect = "none";
   const mini = view === "mini",
     wave = view === "wave";
@@ -31,7 +33,7 @@
     editing = false,
     karaoke = false,
     fraction = 0;
-  let rows: { id: number; text: string; offset: number }[] = [];
+  let rows: { id: number; text: string; offset: number; parts?: Part[] }[] = [];
   let start:
     { x: number; y: number; box: Box; resize: boolean; id: number } | undefined;
   function begin(e: PointerEvent) {
@@ -159,7 +161,10 @@
 </script>
 
 {#snippet captions()}
-  <div class="reel">
+  <div
+    class="reel"
+    class:annotated={rows.some((r) => r.parts?.some((p) => p.reading))}
+  >
     {#each rows as row (row.id)}
       <div
         class="row"
@@ -177,8 +182,10 @@
             class:sweep={karaoke && row.offset === 0 && !!row.text}
             style:--progress={fraction * 100 + "%"}
           >
-            {row.text ||
-              (row.offset === 0
+            {#if row.text}<ReadingText
+                text={row.text}
+                parts={row.parts}
+              />{:else}{row.offset === 0
                 ? mini
                   ? playing
                     ? "Playing"
@@ -186,7 +193,7 @@
                   : editing
                     ? "Desktop lyrics"
                     : ""
-                : "")}
+                : ""}{/if}
           </span>
         </div>
       </div>
@@ -204,7 +211,7 @@
     {#if effect !== "none"}<canvas
         class="particles"
         aria-hidden="true"
-        use:overlayEffect={{effect,playing}}
+        use:overlayEffect={{ effect, playing }}
       ></canvas>{/if}
     <div class="track">
       {#if layout.art}<img
@@ -269,7 +276,7 @@
     {#if effect !== "none"}<canvas
         class="particles"
         aria-hidden="true"
-        use:overlayEffect={{effect,playing}}
+        use:overlayEffect={{ effect, playing }}
       ></canvas>{/if}
     {#if !wave && (line || rows[3]?.text || editing)}
       <div class="caption" style:opacity>{@render captions()}</div>
@@ -439,6 +446,23 @@
     color: #ffcf89;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+  }
+  .annotated .words {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    line-height: 1.65;
+    font-size: 0.65em;
+  }
+  .annotated .current .words {
+    font-size: 0.91em;
+  }
+  .annotated .sweep {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
   }
   .sweep {
     background: linear-gradient(

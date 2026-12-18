@@ -37,7 +37,12 @@
         { config: check ? { url, prefix, key } : null, forget },
       );
       if (forget || (check && saved && info?.url !== saved))
-        configureUploads({ discovered: false, edited: false, emotions: false });
+        configureUploads({
+          discovered: false,
+          edited: false,
+          emotions: false,
+          furigana: false,
+        });
       saved = url = info?.url || "";
       prefix = info?.prefix ?? "/music";
       key = "";
