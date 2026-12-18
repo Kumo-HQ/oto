@@ -2,6 +2,10 @@
 
 Oto is a Windows music player for Navidrome. Shuffle your entire library, sing along with timed lyrics, and let the artwork and mood of each song change the room. You can try the built-in *Midnight Rain* demo without a server.
 
+[Download for Windows x64](https://github.com/Kumo-HQ/oto/releases/latest/download/Oto-Windows-x64.exe) | [Releases and SHA-256 checksums](https://github.com/Kumo-HQ/oto/releases/latest)
+
+Run the installer to install Oto. Windows may warn about an unknown publisher because the installer is unsigned. Each successful release build on `main` publishes a new version.
+
 [Build on Windows](#build-on-windows) · [Connect to Navidrome](#connect-to-navidrome) · [Presets](#presets-and-oto-recommend) · [Atmospheres](#emotion-atmospheres) · [Desktop overlays](#desktop)
 
 ![Oto playing Midnight Rain with the Sakura Garden scene, spinning disc, queue and synced lyrics](docs/now-playing.png)

@@ -1,0 +1,92 @@
+name: Publish Oto installers
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERSION: 0.1.${{ github.run_number }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target/release/deps
+            src-tauri/target/release/build
+            src-tauri/target/release/.fingerprint
+          key: oto-${{ matrix.platform }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Set installer version
+        run: node -e "require('fs').writeFileSync('release.json',JSON.stringify({version:process.env.VERSION}))"
+      - name: Test and package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm run build
+          if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit 1 }
+          npm run tauri build -- --config "$PWD/release.json" --bundles nsis
+          if ($LASTEXITCODE) { exit 1 }
+          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($files.Count -ne 1) { throw "Expected one installer" }
+          New-Item -ItemType Directory installers
+          Copy-Item -LiteralPath $files[0].FullName installers/Oto-Windows-x64.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}
+          path: installers/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Publish versioned installers
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -s Oto-Windows-x64.exe
+          sha256sum Oto-* > SHA256SUMS.txt
+          latest=false
+          if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then latest=true; fi
+          gh release create "v$VERSION" Oto-* SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --latest="$latest" --title "Oto $VERSION" \
+            --notes "Windows x64 installer. This build is unsigned. See SHA256SUMS.txt for checksums. Built from $GITHUB_SHA."
