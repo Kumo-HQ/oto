@@ -162,7 +162,7 @@ The authenticated controller status includes `emotion` (tags, personal, primary,
 
 ### Lyric Island on macOS
 
-Enable **Settings → Lyric Island** or choose **Toggle Lyric Island** from the Oto menu bar icon. Oto reads the usable areas on either side of the camera notch and splits lyrics across them. On displays without a notch, lyrics occupy the center of the menu bar. Move the pointer toward the island to reveal the menus beneath it. The five bars respond to the music. During instrumental passages the song title and artist appear instead of a timed line.
+Enable **Settings → Lyric Island** or choose **Toggle Lyric Island** from the Oto menu bar icon. The black island expands from the top edge during playback and collapses on pause. On a notched Mac, track details flank the camera and the full lyric runs across the expanded area underneath. The island follows app switches on the selected display. Move the pointer into the menu bar to reveal the menus. During instrumental passages the song title and artist appear instead of a timed line.
 
 Choose a display and optionally enable **Karaoke highlight**. Long lines scroll with the cue and Japanese readings follow your language settings. The island hides while paused and during Oto fullscreen lyrics on the same display. It works independently of the standard desktop lyrics overlay.
 

@@ -285,16 +285,18 @@ fn island_frame(window: &objc2_app_kit::NSWindow) -> Option<(f64, bool)> {
             )
         };
     let mut frame = window.frame();
-    frame.size.width = (gap + 460.0).min(bounds.size.width);
-    frame.size.height = height;
+    // Reserve a single uninterrupted lyric row below the camera.
+    let row = if gap > 0.0 { 46.0 } else { 50.0 };
+    frame.size.width = (gap + 320.0).max(480.0).min(bounds.size.width);
+    frame.size.height = if gap > 0.0 { height + row } else { row };
     frame.origin.x = center - frame.size.width / 2.0;
-    frame.origin.y = top - height;
+    frame.origin.y = top - frame.size.height;
     if window.frame() != frame {
         window.setFrame_display(frame, true);
     }
     let pointer = window.mouseLocationOutsideOfEventStream();
     let near = (-12.0..=frame.size.width + 12.0).contains(&pointer.x)
-        && (-10.0..=height + 2.0).contains(&pointer.y);
+        && (frame.size.height - height..=frame.size.height + 2.0).contains(&pointer.y);
     Some((gap, near))
 }
 

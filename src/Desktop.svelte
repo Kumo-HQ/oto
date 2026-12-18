@@ -37,7 +37,7 @@
   let rows: { id: number; text: string; offset: number; parts?: Part[] }[] = [];
   let start:
     { x: number; y: number; box: Box; resize: boolean; id: number } | undefined;
-  import { islandLines, islandProgress } from "./island";
+  import { islandLine } from "./island";
   let gap = 0,
     near = true;
   onMount(() => {
@@ -59,10 +59,7 @@
       clearTimeout(timer);
     };
   });
-  $: halves = island
-    ? islandLines(line, rows[2]?.parts, title, artist, gap > 0)
-    : [];
-  $: fills = islandProgress(halves, fraction);
+  $: lyric = islandLine(line, rows[2]?.parts, title, artist);
   function followLine(node: HTMLElement, progress: number) {
     let excess = 0;
     const scroll = () =>
@@ -267,11 +264,14 @@
     class="island"
     class:playing={playing && !near}
     aria-label="Lyric Island"
+    class:notched={gap > 0}
+    style:--gap={gap + "px"}
   >
-    {#each halves as half, i}
-      {#if i === 1}<div class="camera" style:width={gap + "px"}></div>{/if}
-      <div class="side" class:left={gap > 0 && i === 0} class:right={i === 1}>
-        {#if i === 0}
+    {#if gap > 0}
+      <div class="crown">
+        <b>{line ? title : "Oto"}</b>
+        <div class="artist">
+          <b>{line ? artist : ""}</b>
           <div class="levels" aria-hidden="true">
             {#each [0, 1, 2, 3, 4] as j}
               <i
@@ -281,20 +281,20 @@
               ></i>
             {/each}
           </div>
-        {/if}
-        {#key title + ":" + rows[2]?.id + ":" + half.text}
-          <div class="islandLine">
-            <span
-              use:followLine={fills[i]}
-              class:sweep={karaoke && !!line}
-              style:--progress={fills[i] * 100 + "%"}
-            >
-              <ReadingText text={half.text} parts={half.parts} />
-            </span>
-          </div>
-        {/key}
+        </div>
       </div>
-    {/each}
+    {/if}
+    {#key title + ":" + rows[2]?.id + ":" + lyric.text}
+      <div class="islandLine">
+        <span
+          use:followLine={fraction}
+          class:sweep={karaoke && !!line}
+          style:--progress={fraction * 100 + "%"}
+        >
+          <ReadingText text={lyric.text} parts={lyric.parts} />
+        </span>
+      </div>
+    {/key}
   </div>
 {:else if mini}
   <div
@@ -391,46 +391,49 @@
 <style>
   .island {
     display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
-    align-items: stretch;
     height: 100vh;
+    box-sizing: border-box;
+    padding: 0 22px;
+    background: black;
+    color: #fff5ea;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 100ms ease;
+    clip-path: inset(0 42% 100% round 0 0 12px 12px);
+    transition: clip-path 260ms ease-in, opacity 80ms 180ms;
+  }
+  .island.notched {
+    clip-path: inset(0 calc((100% - var(--gap)) / 2) 46px round 0 0 12px 12px);
   }
   .island.playing {
     opacity: 1;
+    clip-path: inset(0 0 0 round 0 0 23px 23px);
+    transition: clip-path 420ms cubic-bezier(.18,.88,.22,1), opacity 70ms;
   }
-  .side,
-  .camera {
-    background: #000;
+  .crown {
+    width: 100%;
+    height: calc(100vh - 46px);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: calc(var(--gap) + 24px);
+    align-items: center;
+    color: #ffd095;
+    font: 12px system-ui;
   }
-  .camera {
-    flex: none;
+  .crown b {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  .side {
-    min-width: 0;
+  .artist {
+    color: #d1c5bf;
     display: flex;
     align-items: center;
-    gap: 9px;
-    color: #fff3e4;
-    padding: 0 14px;
-    box-sizing: border-box;
-    border-radius: 0 0 14px 14px;
-  }
-  .side.left,
-  .side.right {
-    flex: 1;
-    max-width: 50%;
-  }
-  .side.left {
     justify-content: flex-end;
-    border-bottom-right-radius: 0;
-    padding-right: 8px;
-  }
-  .side.right {
-    border-bottom-left-radius: 0;
-    padding-left: 8px;
+    min-width: 0;
+    gap: 10px;
   }
   .levels {
     display: flex;
@@ -447,15 +450,21 @@
     height: 16px;
   }
   .islandLine {
-    min-width: 0;
+    display: flex;
+    align-items: center;
+    height: 46px;
+    max-width: 100%;
+    padding-bottom: 4px;
+    box-sizing: border-box;
     overflow: hidden;
     font:
-      600 clamp(12px, 48vh, 15px)/1.15 -apple-system,
+      600 18px/1.25 -apple-system,
       system-ui,
       sans-serif;
     animation: rise 0.24s ease-out;
   }
   .islandLine span {
+    flex: none;
     display: block;
     width: max-content;
     white-space: nowrap;
@@ -471,7 +480,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .island {
+    .island, .island.playing {
       transition: none;
     }
     .levels i,

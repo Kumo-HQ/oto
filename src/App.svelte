@@ -3609,9 +3609,8 @@
                     </div>
                   {/if}
                   <p class="hint">
-                    Read across both sides of the camera notch. On other
-                    displays, lyrics sit in the center of the menu bar. Move the
-                    pointer there to reveal your menus.
+                    Lyrics expand from the top of the display during playback.
+                    Move the pointer into the menu bar to reveal your menus.
                   </p>
                 </div>
               {/if}
