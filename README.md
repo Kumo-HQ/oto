@@ -38,6 +38,7 @@ Each push to `main` runs the tests and packages both installers. GitHub publishe
 | What you want to do | Where to start |
 | --- | --- |
 | Find lyrics while you listen | Turn on [Auto-find](#lyrics-in-now-playing) in Now Playing. |
+| Keep lyrics visible over fullscreen Mac apps | Turn on [Lyric Island](#lyric-island-on-macos) and choose a display. |
 | Sing along on a second display | Move Oto to that display and open [Fullscreen lyrics](#fullscreen-lyrics). |
 | Fix late lyrics or add timestamps by ear | Open [Lyrics Studio](#lyrics-studio). |
 | Remove a music video intro and keep lyrics in sync | Preview a trim in [Audio Studio](#audio-studio). |
@@ -162,9 +163,15 @@ The authenticated controller status includes `emotion` (tags, personal, primary,
 
 ### Lyric Island on macOS
 
-Enable **Settings → Lyric Island** or choose **Toggle Lyric Island** from the Oto menu bar icon. The black island expands from the top edge during playback and collapses on pause. On a notched Mac, track details flank the camera and the full lyric runs across the expanded area underneath. The island follows app switches on the selected display. Move the pointer into the menu bar to reveal the menus. During instrumental passages the song title and artist appear instead of a timed line.
+**Lyric Island stays visible above other apps, even in fullscreen.** Switch apps or swipe between macOS Spaces while the lyrics keep playing on your chosen display. Clicks pass through the island, so you can keep working without giving Oto keyboard focus.
 
-Choose a display and optionally enable **Karaoke highlight**. Long lines scroll with the cue and Japanese readings follow your language settings. The island hides while paused and during Oto fullscreen lyrics on the same display. It works independently of the standard desktop lyrics overlay.
+Turn on **Settings → Lyric Island** and choose **Island display**. You can also toggle it from Oto’s menu bar icon. Lyric Island works independently of the desktop lyrics overlay.
+
+During playback, the island expands from the top edge of the screen. On a Mac with a notch, the song title and artist sit on either side of the camera, with one continuous lyric line centered inside the expanded island below it. During instrumental passages, the title and artist take the place of the lyrics.
+
+- Turn on **Karaoke highlight** to follow the current line. Long lines scroll with the music, and Japanese readings follow your language settings.
+- Move the pointer into the menu bar to reveal the menus. Move it away to bring the lyrics back.
+- Pause playback to collapse the island. Oto also hides it while its own [fullscreen lyrics](#fullscreen-lyrics) are in focus on the same display.
 
 ![Oto mini player on the left with separate karaoke lyrics and waveform overlays on the right](docs/desktop.png)
 
