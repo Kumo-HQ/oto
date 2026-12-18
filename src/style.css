@@ -1092,3 +1092,10 @@ select option { background: #291c29; color: #fff0de }
   background:#20131dcc;border:1px solid var(--line)
 }
 .lyricColumn .enterLyrics:hover {background:#492939}
+
+.settings.updateReady { position: relative; }
+.settings.updateReady::after { content:""; position:absolute; right:7px; top:7px; width:8px; height:8px; border-radius:50%; background:var(--gold); }
+.updateDialog { background:#251724; color:inherit; border:1px solid #aa708380; padding:24px; border-radius:14px; min-width:300px; }
+.updateDialog::backdrop { background:#100812aa; }
+.updateDialog strong { color:var(--gold); }
+.updateDialog progress { width:100%; accent-color:var(--gold); }

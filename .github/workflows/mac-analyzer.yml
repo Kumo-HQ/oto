@@ -1,0 +1,43 @@
+name: Check Mac emotion analyzer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mac-analyzer.yml'
+      - 'src-tauri/src/analyzer*'
+      - 'src-tauri/src/emotion*'
+      - 'src-tauri/src/fetch_models.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install in a private directory and score synthetic audio
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$PWD/src-tauri/src"
+          mkdir "$RUNNER_TEMP/Oto Test"
+          cd "$RUNNER_TEMP/Oto Test"
+          cp "$src/analyzer-files.json" "$src/fetch_models.py" .
+          cp "$src/analyzer-requirements.txt" requirements.txt
+          /bin/sh "$src/analyzer.sh"
+          env/bin/python -I - <<'PY'
+          import math, struct, wave
+          with wave.open("clip.wav", "wb") as clip:
+              clip.setparams((1, 2, 24000, 0, "NONE", "NONE"))
+              for freq in [220, 330, 440, 550] * 6:
+                  clip.writeframes(b"".join(struct.pack("<h", int(7500 * math.sin(
+                      math.tau * freq * i / 24000))) for i in range(24000)))
+          PY
+          env/bin/python -I -X utf8 "$src/emotion_worker.py" <clip.wav >scores.json
+          env/bin/python -I -c 'import json; result=json.load(open("scores.json")); assert result["scores"] and all(0 <= x <= 1 for x in result["scores"].values())'

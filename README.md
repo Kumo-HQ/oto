@@ -2,10 +2,30 @@
 
 Oto is a Windows and macOS music player for Navidrome. Shuffle your entire library, sing along with timed lyrics, and let the artwork and mood of each song change the room. You can try the built-in *Midnight Rain* demo without a server.
 
+## Installation
+
 [Download for Windows x64](https://github.com/Kumo-HQ/oto/releases/latest/download/Oto-Windows-x64.exe) | [Download for macOS](https://github.com/Kumo-HQ/oto/releases/latest/download/Oto-macOS-universal.dmg) | [Releases and SHA-256 checksums](https://github.com/Kumo-HQ/oto/releases/latest)
 
 - **Windows x64** — Run the EXE installer. Windows may warn about an unknown publisher because the installer is unsigned.
-- **macOS 12 or later** — Open the universal DMG and drag Oto into Applications. It contains Apple Silicon and Intel builds. The app is ad hoc signed and has no Apple notarization, so Gatekeeper may block it. Automatic mood analysis currently requires Windows x64. You can still set moods manually.
+- **macOS 12 or later** — Open the universal DMG, drag Oto into **Applications**, then launch it from there. The same download works on Apple Silicon and Intel.
+
+### If Apple cannot verify Oto
+
+Oto is ad hoc signed and has not been notarized by Apple. Only follow these steps if you trust the build and downloaded it from [Oto’s GitHub releases](https://github.com/Kumo-HQ/oto/releases).
+
+1. Try opening Oto from **Applications** and dismiss the verification warning.
+2. Open **System Settings → Privacy & Security** and scroll to **Security**. On macOS Monterey, use **System Preferences → Security & Privacy → General**.
+3. Click **Open Anyway** next to Oto, authenticate if prompted, then click **Open**.
+
+This creates an exception for Oto only. Leave Gatekeeper enabled. If macOS reports malware or says the app is damaged, stop and check the download. See the [installation guide](INSTALL.md) and [Apple’s instructions](https://support.apple.com/en-us/102445).
+
+Oto uses existing Navidrome emotion tags without installing a model. For untagged songs, choose **Settings → Emotions → Download analyzer**.
+
+### Updating Oto
+
+Oto checks GitHub on launch and every six hours while open. A dot on **Settings** indicates an update. Open **Settings → Updates** to check manually or select **Update now**. Finish any unsaved edits first. Oto downloads the package, verifies its signature and version, saves the current playback position and restarts. Your local library, settings, playlists, lyrics and downloaded analyzer stay in place. The update signature is separate from Apple notarization and Windows publisher certification.
+
+If your version has no Updates section, install the latest EXE over your Windows installation or replace Oto in Applications with the copy from the DMG. Quit the old app first, including the tray or menu bar. Keep your app data. For portable Windows copies, switch to the installed app and update any old shortcuts.
 
 Each push to `main` runs the tests and packages both installers. GitHub publishes a versioned release after both builds pass.
 
@@ -120,11 +140,13 @@ For optional per-song publishing, enable `OTO_ENABLE_EMOTIONS=true` in Oto Bridg
 
 ### Install the optional analyzer
 
-On Windows x64, choose **Settings → Emotions → Download analyzer**. Allow 5 GB free and keep Oto open. This installs a private CPU runtime under the app data folder in `AnalyzerSetup`, using uv, Python, PyPI and PyTorch libraries, GitHub and Hugging Face. Oto verifies the setup tool and model files against pinned SHA-256 hashes before use. If interrupted, retry from Settings. Existing installations are retained. Analysis runs locally.
+On Windows x64, Apple Silicon or Intel Mac, choose **Settings → Emotions → Download analyzer**. Allow 5 GB free and keep Oto open. This installs a private runtime under the app data folder in `AnalyzerSetup`, using uv, Python, PyPI and PyTorch libraries, GitHub and Hugging Face. Oto verifies the setup tool and model files against pinned SHA-256 hashes before use. If interrupted, retry from Settings. Existing installations are retained. Analysis runs locally.
 
 The manually installed Windows worker expects a trusted Python environment under `%LOCALAPPDATA%\music.oto.desktop\Analyzer\env` and [Music2Emotion](https://github.com/AMAAI-Lab/Music2Emotion/tree/c5f7984f78d9928b841f25bd05a47377c12c58ca) under the adjacent `Music2Emotion` folder, with the [MERT-v1-95M](https://huggingface.co/m-a-p/MERT-v1-95M/tree/12af15fef9d0ac838c3f475bfbbf26d2060dd4f5) Transformers checkpoint and Python files in `mert95`. The worker runs Python code from these directories. Use only trusted dependencies. Models are not bundled.
 
-Under **Settings → Emotions**, Analyze on play starts after 3.2 seconds. The analyzer downloads the original recording from Navidrome (128 MiB limit), decodes a temporary WAV locally, then exits and caches the result. Automatic analysis runs once per song. GPU protection defers startup for 30 seconds when the NVIDIA utility reports at least 70% utilization. It does not pause an active job. Manual analysis bypasses this check.
+Under **Settings → Emotions**, Analyze on play starts after 3.2 seconds. The analyzer downloads the original recording from Navidrome (128 MiB limit), decodes a temporary WAV locally, then exits and caches the result. Playback and next-song preparation skip automatic analysis if Navidrome already provides `oto-emotion:` tags. If the library has no such tags, Oto checks the song directly before analyzing. A failed lookup defers automatic analysis. You can still choose manual analysis in Manage tags.
+
+On Apple Silicon, Oto tries Metal for MERT feature extraction and falls back to CPU. Intel Macs use CPU. Mac CPU protection delays analysis when one-minute system load reaches 80% of the logical CPU count. On Windows, GPU protection defers startup for 30 seconds when the NVIDIA utility reports at least 70% utilization. It does not pause an active job. Manual analysis bypasses this check.
 
 The authenticated controller status includes `emotion` (tags, personal, primary, energy, valence and suggested effect) and `atmosphere` (enabled, effect and RGB palette). The effect is none if Dynamic atmosphere or Emotion effects is disabled. Energy and valence are on a 1–9 scale or null before analysis.
 

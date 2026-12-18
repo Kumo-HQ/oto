@@ -7,6 +7,12 @@ use std::{
 };
 use tauri::Manager;
 
+const PYTHON: &str = if cfg!(target_os = "macos") {
+    "env/bin/python"
+} else {
+    "env/Scripts/python.exe"
+};
+
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
@@ -18,8 +24,7 @@ fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     } else {
         base.join("Analyzer")
     };
-    if !dir.join("env/Scripts/python.exe").is_file()
-        || !dir.join("Music2Emotion/mert95/pytorch_model.bin").is_file()
+    if !dir.join(PYTHON).is_file() || !dir.join("Music2Emotion/mert95/pytorch_model.bin").is_file()
     {
         return Err("Local Music2Emo analyzer is not installed.".into());
     }
@@ -38,7 +43,23 @@ fn quiet(command: &mut Command) -> &mut Command {
     }
     command
 }
-fn gpu_busy() -> bool {
+#[cfg(target_os = "macos")]
+fn system_busy() -> bool {
+    let Ok(res) = Command::new("/usr/sbin/sysctl")
+        .args(["-n", "vm.loadavg"])
+        .output()
+    else {
+        return false;
+    };
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    String::from_utf8_lossy(&res.stdout)
+        .split_whitespace()
+        .find_map(|s| s.parse::<f64>().ok())
+        .is_some_and(|load| load >= cpus as f64 * 0.8)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_busy() -> bool {
     let Some(win) = std::env::var_os("SystemRoot") else {
         return false;
     };
@@ -72,8 +93,12 @@ pub async fn analyze_emotion(
         .unwrap()
         .clone()
         .ok_or("Connect to Navidrome first.")?;
-    if guard && tokio::task::spawn_blocking(gpu_busy).await.unwrap_or(false) {
-        return Err("GPU busy".into());
+    if guard
+        && tokio::task::spawn_blocking(system_busy)
+            .await
+            .unwrap_or(false)
+    {
+        return Err("System busy".into());
     }
     let mut response = session
         .request("download")
@@ -101,7 +126,7 @@ pub async fn analyze_emotion(
     }
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let mut child = quiet(&mut Command::new(dir.join("env/Scripts/python.exe")))
+        let mut child = quiet(&mut Command::new(dir.join(PYTHON)))
             .args(["-I", "-X", "utf8", "-c", include_str!("emotion_worker.py")])
             .current_dir(dir)
             .stdin(Stdio::piped())
@@ -127,8 +152,11 @@ pub async fn install_analyzer(
     progress: tauri::ipc::Channel<String>,
 ) -> Result<(), String> {
     static INSTALL: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    if !cfg!(all(windows, target_arch = "x86_64")) {
-        return Err("Requires 64-bit Windows.".into());
+    if !cfg!(any(
+        all(windows, target_arch = "x86_64"),
+        target_os = "macos"
+    )) {
+        return Err("Requires Windows x64 or macOS.".into());
     }
     let guard = INSTALL
         .try_acquire()
@@ -168,23 +196,36 @@ fn setup_analyzer(dir: PathBuf, progress: tauri::ipc::Channel<String>) -> Result
     ] {
         fs::write(dir.join(name), source).map_err(disk)?;
     }
-    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder unavailable")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    #[cfg(target_os = "macos")]
+    let mut installer = {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(include_str!("analyzer.sh").replace("\r\n", "\n"));
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut installer = {
+        let shell =
+            PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder unavailable")?)
+                .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let mut cmd = Command::new(shell);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("analyzer.ps1"),
+        ]);
+        cmd
+    };
     let mut child = quiet(
-        Command::new(shell)
+        installer
             .current_dir(&dir)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                include_str!("analyzer.ps1"),
-            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(fs::File::create(dir.join("setup.log")).map_err(disk)?),
     )
     .spawn()
-    .map_err(|_| "Cannot start Windows PowerShell")?;
+    .map_err(|_| "Cannot start the analyzer installer")?;
     let mut stage = String::from("Starting setup");
     for line in BufReader::new(child.stdout.take().unwrap())
         .lines()

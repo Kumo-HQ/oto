@@ -24,6 +24,14 @@
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' blob: http://127.0.0.1:*; media-src 'self' blob: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'"
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/Kumo-HQ/oto/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCREE2MDZEREQwRERFMUQKUldRZDNnM2RiV0RhbTlkdkZBWkpkSGVMZnZiOUVsc3hKb0oyK0hPRi9yQ01NZ0RQT1l6RThXU0kK",
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" },

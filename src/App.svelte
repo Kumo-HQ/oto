@@ -413,13 +413,32 @@
       available &&
       autoMood &&
       !working &&
+      !hasServerEmotions(track.moods) &&
       !moods[id]?.analysis &&
       checkedMood !== id
     ) {
       checkedMood = id;
       working = id;
-      void invoke<Analysis>("analyze_emotion", { id, guard })
+      void lookupMoods(track)
+        .then((remote) => {
+          if (
+            owner !== profile ||
+            !prepareMood ||
+            !autoMood ||
+            (song.id !== id && upcoming()?.id !== id)
+          )
+            return;
+          if (hasServerEmotions(remote)) {
+            track.moods = remote;
+            library = library;
+            if (song === track) song = track;
+            return;
+          }
+          if (!moods[id]?.analysis && !hasServerEmotions(track.moods))
+            return invoke<Analysis>("analyze_emotion", { id, guard });
+        })
         .then((analysis) => {
+          if (!analysis) return;
           if (
             owner !== profile ||
             !prepareMood ||
@@ -742,8 +761,79 @@
     });
   }
   import TagDialog from "./TagDialog.svelte";
-  import { moodInfo, type Analysis, type Mood } from "./emotions";
+  import {
+    hasServerEmotions,
+    moodLookup,
+    moodInfo,
+    type Analysis,
+    type Mood,
+  } from "./emotions";
   import { Channel } from "@tauri-apps/api/core";
+  import { createUpdates } from "./updates";
+  function showUpdate(dialog: HTMLDialogElement) {
+    dialog.showModal();
+  }
+  let installedVersion = "";
+  const updates = createUpdates({
+    check: () => invoke<string | null>("check_update"),
+    download: (version, notify) => {
+      const progress = new Channel<number>();
+      progress.onmessage = notify;
+      return invoke<void>("download_update", { version, progress });
+    },
+    save: async () => {
+      audio.pause();
+      checkpoint();
+      await profile?.beforeUpdate();
+    },
+    install: () => invoke<void>("install_update"),
+  });
+  $: updating =
+    $updates.phase === "downloading" || $updates.phase === "installing";
+  onMount(() => {
+    if (!isTauri()) return;
+    void invoke<string>("installed_version")
+      .then((v) => (installedVersion = v))
+      .catch(() => {});
+    const first = window.setTimeout(updates.check, 1500);
+    const repeat = window.setInterval(updates.check, 6 * 60 * 60 * 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(repeat);
+    };
+  });
+  const mac = navigator.platform.startsWith("Mac");
+  const lookupMoods = moodLookup((id) =>
+    invoke<string[]>("navidrome_moods", { id }),
+  );
+  let moodChecked = -1,
+    checkingMood = -1;
+  async function checkPlaybackMoods() {
+    if (!media || checkingMood === revision || moodChecked === revision) return;
+    const version = revision,
+      track = song,
+      owner = profile;
+    checkingMood = version;
+    moodMessage = "";
+    try {
+      const remote = await lookupMoods(track);
+      if (version !== revision || owner !== profile) return;
+      if (hasServerEmotions(remote) && track.moods !== remote) {
+        track.moods = remote;
+        song = track;
+        library = library;
+      }
+      moodChecked = version;
+      if (playing && attemptedMoodSync !== revision) void syncMood("auto");
+      scheduleMood();
+    } catch {
+      if (version === revision)
+        moodMessage =
+          "Could not check Navidrome tags. Automatic analysis deferred.";
+    } finally {
+      if (checkingMood === version) checkingMood = -1;
+    }
+  }
   let installing = false,
     setupStage = "",
     setupError = "",
@@ -780,6 +870,8 @@
     available &&
     autoMood &&
     media &&
+    moodChecked === revision &&
+    !hasServerEmotions(song.moods) &&
     !moods[song.id]?.analysis &&
     (queuedMood === revision || (playing && attemptMood !== revision));
   $: localStorage.otoMood = autoMood ? "on" : "off";
@@ -807,7 +899,10 @@
     verification = "Local only";
     detail = "";
   }
-  async function syncMood(mode: "auto" | "check" | "published") {
+  async function syncMood(
+    mode: "auto" | "check" | "published",
+    reanalyzed = false,
+  ) {
     const { id } = song,
       owner = profile,
       m = moods[id];
@@ -817,6 +912,10 @@
       mode === "auto" &&
       (playedRevision !== revision ||
         !uploads.emotions ||
+        (!reanalyzed &&
+          hasServerEmotions(song.moods) &&
+          !m?.added?.length &&
+          !m?.removed?.length) ||
         !(m?.added?.length || m?.removed?.length || m?.analysis) ||
         (!tags.length && !m.removed?.length))
     )
@@ -891,7 +990,14 @@
     profile?.save({ ["emotion:" + id]: JSON.stringify(m) });
   }
   function scheduleMood(delay = 3200) {
-    if (!available || !autoMood || !media || moods[song.id]?.analysis) {
+    if (
+      !available ||
+      !autoMood ||
+      !media ||
+      moodChecked !== revision ||
+      hasServerEmotions(song.moods) ||
+      moods[song.id]?.analysis
+    ) {
       clearTimeout(moodTimer);
       moodTimer = 0;
       queuedMood = -1;
@@ -918,7 +1024,11 @@
       !available ||
       !profile ||
       (!manual &&
-        (!autoMood || queuedMood !== revision || moods[song.id]?.analysis))
+        (!autoMood ||
+          moodChecked !== revision ||
+          hasServerEmotions(song.moods) ||
+          queuedMood !== revision ||
+          moods[song.id]?.analysis))
     )
       return;
     clearTimeout(moodTimer);
@@ -938,12 +1048,12 @@
       });
       if (owner === profile) {
         saveMood(id, { ...moods[id], analysis });
-        if (song.id === id) void syncMood("auto");
+        if (song.id === id) void syncMood("auto", manual);
       }
     } catch (e) {
       if (owner === profile && version === revision) {
-        if (String(e) === "GPU busy") {
-          moodMessage = "GPU busy · retrying in 30 seconds";
+        if (String(e) === "System busy") {
+          moodMessage = "System busy · retrying in 30 seconds";
           attemptMood = -1;
           delay = 30000;
         } else moodMessage = String(e);
@@ -2366,6 +2476,28 @@
   });
 </script>
 
+{#if updating}
+  <dialog
+    class="updateDialog"
+    use:showUpdate
+    oncancel={(e) => e.preventDefault()}
+    aria-label="Updating Oto"
+  >
+    <strong>Updating Oto to {$updates.version}</strong>
+    <p role="status">
+      {$updates.phase === "installing"
+        ? "Saving playback and restarting…"
+        : $updates.percent
+          ? "Downloading · " + $updates.percent + "%"
+          : "Downloading and verifying…"}
+    </p>
+    <progress
+      aria-label="Update progress"
+      max="100"
+      value={$updates.phase === "installing" ? 100 : $updates.percent}
+    ></progress>
+  </dialog>
+{/if}
 <svelte:window
   onkeydown={(e) => {
     if (fullLyrics) {
@@ -2405,8 +2537,8 @@
   }}
   onplaying={() => {
     playedRevision = revision;
-    if (attemptedMoodSync !== revision) void syncMood("auto");
     playing = true;
+    void checkPlaybackMoods();
     scheduleMood();
     publishOnPlayback();
     void autoFind();
@@ -2458,7 +2590,7 @@
       available={available && !!media}
       running={!!working}
       status={working === song.id
-        ? "Analyzing on this PC…"
+        ? "Analyzing locally…"
         : working
           ? "Finishing the previous song…"
           : moodMessage || (waitingMood ? "Waiting to analyze…" : "")}
@@ -2540,8 +2672,13 @@
   <hr class="studioDivider" />
   <button
     class="settings"
-    title={compact ? "Settings" : undefined}
-    aria-label="Settings"
+    title={$updates.version
+      ? "Oto " + $updates.version + " available"
+      : compact
+        ? "Settings"
+        : undefined}
+    aria-label={$updates.version ? "Settings, update available" : "Settings"}
+    class:updateReady={!!$updates.version}
     aria-current={page === "Settings" ? "page" : undefined}
     class:active={page === "Settings"}
     onclick={() => go("Settings")}
@@ -2627,12 +2764,14 @@
                         title={moodMessage ||
                           (working && working !== song.id
                             ? "Finishing the previous song"
-                            : "Analyzing on this PC")}
+                            : "Analyzing locally")}
                       >
                         {working === song.id
                           ? "Analyzing…"
-                          : moodMessage.startsWith("GPU busy")
-                            ? "Waiting for GPU"
+                          : moodMessage.startsWith("System busy")
+                            ? mac
+                              ? "Waiting for CPU"
+                              : "Waiting for GPU"
                             : moodMessage
                               ? "Analysis unavailable"
                               : "Queued for analysis"}
@@ -3023,6 +3162,49 @@
                   </fieldset>
                 </form>{/if}
             </div>
+            {#if isTauri()}
+              <div
+                role="group"
+                aria-labelledby="updates-title"
+                class="appearance"
+              >
+                <h2 id="updates-title">
+                  <Icon name="download" size={19} /> Updates
+                </h2>
+                <div class="analyzerSetup">
+                  <div aria-live="polite">
+                    <strong>Oto {installedVersion}</strong>
+                    <p class="hint">
+                      {#if $updates.phase === "checking"}Checking GitHub…
+                      {:else if $updates.error}{$updates.error}
+                      {:else if $updates.version}Version {$updates.version} is available.
+                        Oto will save your position and restart.
+                      {:else if $updates.checked}You're up to date. Checked {$updates.checked.toLocaleString()}.
+                      {:else}Checks automatically on launch and every six hours.{/if}
+                    </p>
+                  </div>
+                  {#if $updates.version}
+                    <button
+                      class="gold"
+                      disabled={updating ||
+                        installing ||
+                        busy ||
+                        $updates.phase === "checking"}
+                      onclick={updates.install}
+                    >
+                      <Icon name="download" size={19} />Update now
+                    </button>
+                  {:else}
+                    <button
+                      disabled={$updates.phase === "checking"}
+                      onclick={updates.check}
+                    >
+                      Check for updates
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/if}
             <div
               class="appearance"
               class:first={!!media}
@@ -3068,16 +3250,14 @@
                 <Icon name="waveform" size={19} />Emotions
               </h2>
               {#if !checkedAnalyzer}<p class="hint">Checking installation...</p>
-              {:else if !available && navigator.platform.startsWith("Mac")}
-                <p class="hint">Automatic mood detection requires Windows x64. Use Manage tags to set moods manually on this Mac.</p>
               {:else if !available}
                 <div class="analyzerSetup">
                   <div>
                     <strong>Music2Emo</strong>
                     <p class="hint">
-                      Detect moods on this PC and bring songs to life with pixel
-                      effects. Includes Python and the MERT model. Allow 5 GB of
-                      free space.
+                      Detect moods on this device and bring songs to life with
+                      pixel effects. Includes Python and the MERT model. Allow 5
+                      GB of free space.
                     </p>
                   </div>
                   <button
@@ -3100,8 +3280,9 @@
                 <p class="hint">
                   Manual tagging is always available in Manage tags.
                 </p>
-              {:else}
-                <div class="effects">
+              {/if}
+              <div class="effects">
+                {#if available}
                   <button
                     class="effect"
                     disabled={!available}
@@ -3125,24 +3306,30 @@
                     }}
                   >
                     <Icon name="monitor" size={30} /><strong>
-                      GPU protection
+                      {mac ? "CPU protection" : "GPU protection"}
                     </strong><span>{guard ? "On" : "Off"}</span>
                   </button>
-                  <button
-                    class="effect"
-                    aria-pressed={effectsOn}
-                    onclick={() => (effectsOn = !effectsOn)}
-                  >
-                    <Icon name="atmosphere" size={30} /><strong>
-                      Emotion effects
-                    </strong><span>{effectsOn ? "On" : "Off"}</span>
-                  </button>
-                </div>
-                <p class="hint">
-                  Music2Emo is installed. GPU protection defers automatic
-                  analysis at 70% NVIDIA usage. Effects use Dynamic atmosphere.
-                  Use Manage tags to sync emotions. Personal tags stay local.
-                </p>{/if}
+                {/if}
+                <button
+                  class="effect"
+                  aria-pressed={effectsOn}
+                  onclick={() => (effectsOn = !effectsOn)}
+                >
+                  <Icon name="atmosphere" size={30} /><strong>
+                    Emotion effects
+                  </strong><span>{effectsOn ? "On" : "Off"}</span>
+                </button>
+              </div>
+              <p class="hint">
+                Oto uses existing Navidrome emotion tags before analyzing a
+                track.
+                {#if available}
+                  {mac
+                    ? "CPU protection delays analysis during high system load."
+                    : "GPU protection delays analysis at 70% NVIDIA usage."}
+                {/if}
+                Effects use Dynamic atmosphere. Personal tags stay local.
+              </p>
             </div>
             {#if isTauri()}
               {#snippet control(

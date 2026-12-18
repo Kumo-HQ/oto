@@ -21,10 +21,31 @@ export function suggestions(m?: Analysis) {
     .slice(0, 3)
     .map(([k]) => k);
 }
+export function hasServerEmotions(moods?: string[] | null) {
+  return !!moods?.some(
+    (tag) => tag.startsWith("oto-emotion:") && tag.slice(12).trim(),
+  );
+}
+
+// Playback and look-ahead may request the same track while a lookup is in flight.
+export function moodLookup(read: (id: string) => Promise<string[]>) {
+  const pending = new WeakMap<object, Promise<string[]>>();
+  return (track: { id: string; moods?: string[] }) => {
+    if (hasServerEmotions(track.moods)) return Promise.resolve(track.moods!);
+    let job = pending.get(track);
+    if (!job) {
+      job = read(track.id).finally(() => pending.delete(track));
+      pending.set(track, job);
+    }
+    return job;
+  };
+}
+
 export function moodInfo(m: Mood = {}, embedded: string[] = []) {
-  const server = embedded
+  const server = (embedded ?? [])
     .filter((s) => s.startsWith("oto-emotion:"))
-    .map((s) => s.slice(12));
+    .map((s) => s.slice(12).trim())
+    .filter(Boolean);
   const tags = [
     ...new Set([...(m.added || []), ...server, ...suggestions(m.analysis)]),
   ].filter((k) => !m.removed?.includes(k));

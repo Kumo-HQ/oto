@@ -6,6 +6,7 @@ mod desktop;
 mod emotions;
 mod lyric_files;
 mod storage;
+mod updates;
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -320,6 +321,8 @@ fn take_controls(state: tauri::State<Transport>) -> Vec<String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
         .manage(storage::Store::default())
         .manage(Transport(Mutex::new(
             command(std::env::args()).into_iter().collect(),
@@ -413,6 +416,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::installed_version,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
             connect,
             disconnect,
             lyrics,

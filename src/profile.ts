@@ -20,6 +20,7 @@ export class Profile {
   private listen?: Listen;
   private lastTime = 0;
   private lastTick = 0;
+  private writeFailed = false;
   private writes = Promise.resolve();
   constructor(
     readonly scope: string,
@@ -84,6 +85,7 @@ export class Profile {
         for (const [name, value] of Object.entries(changes))
           localStorage.setItem(this.scope + name, value);
       } catch {
+        this.writeFailed = true;
         this.warn("Local storage is full. Changes may not be saved.");
       }
       return;
@@ -97,9 +99,15 @@ export class Profile {
           listen: event,
         }),
       )
-      .catch(() =>
-        this.warn("Oto could not save changes to its local database."),
-      );
+      .catch(() => {
+        this.writeFailed = true;
+        this.warn("Oto could not save changes to its local database.");
+      });
+  }
+  async beforeUpdate() {
+    await this.flush();
+    if (this.writeFailed)
+      throw "Update stopped because Oto could not save local changes. Check free space and restart Oto.";
   }
   async history() {
     if (!this.sql) return null;

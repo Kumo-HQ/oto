@@ -80,7 +80,9 @@ jobs:
           lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
           mkdir installers dmg
+          COPYFILE_DISABLE=1 tar -czf installers/Oto-macOS-universal.app.tar.gz -C "$(dirname "$app")" Oto.app
           ditto "$app" dmg/Oto.app
+          cp INSTALL.md "dmg/Install Oto.txt"
           ln -s /Applications dmg/Applications
           hdiutil create -size 256m -fs HFS+ -volname Oto -srcfolder dmg -format UDZO installers/Oto-macOS-universal.dmg
           hdiutil verify installers/Oto-macOS-universal.dmg
@@ -97,10 +99,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: installers
           merge-multiple: true
+      - name: Sign updater packages and generate the version manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.OTO_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: node release-update.mjs
       - name: Publish versioned installers
         working-directory: installers
         env:
@@ -110,9 +124,9 @@ jobs:
           set -euo pipefail
           test -s Oto-Windows-x64.exe
           test -s Oto-macOS-universal.dmg
-          sha256sum Oto-* > SHA256SUMS.txt
+          sha256sum Oto-* latest.json > SHA256SUMS.txt
           latest=false
           if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then latest=true; fi
-          gh release create "v$VERSION" Oto-* SHA256SUMS.txt --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" Oto-* latest.json SHA256SUMS.txt --target "$GITHUB_SHA" \
             --latest="$latest" --title "Oto $VERSION" \
-            --notes "Windows x64 (unsigned) and macOS 12+ for Apple Silicon and Intel (ad hoc signed, unnotarized). Your operating system may block installation. The optional automatic mood analyzer requires Windows x64. See SHA256SUMS.txt for checksums. Built from $GITHUB_SHA."
+            --notes "For first installation, use the Windows EXE or macOS DMG. In Oto, use Settings → Updates for subsequent releases. Windows x64 (no publisher certificate) and macOS 12+ for Apple Silicon and Intel (ad hoc signed, unnotarized). See the [installation guide](https://github.com/$GH_REPO/blob/$GITHUB_SHA/INSTALL.md) for macOS first-launch instructions. See SHA256SUMS.txt for checksums. Built from $GITHUB_SHA."

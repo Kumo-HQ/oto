@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { moodInfo, suggestions } from "../src/emotions.ts";
+import {
+  moodInfo,
+  suggestions,
+  moodLookup,
+  hasServerEmotions,
+} from "../src/emotions.ts";
 const analysis = {
   model: "test",
   energy: 6,
@@ -78,4 +83,39 @@ test("Sakura Garden follows style tags independently of language", () => {
     ]).effect,
     "petals",
   );
+});
+
+test("cached Oto tags skip both lookup and automatic analysis", async () => {
+  const lookup = moodLookup(async () => assert.fail("unexpected request"));
+  const track = { id: "a", moods: ["Personal", "oto-emotion:love"] };
+  assert.ok(hasServerEmotions(await lookup(track)));
+  assert.equal(moodInfo({}, track.moods).effect, "hearts");
+  assert.equal(hasServerEmotions(["happy", "oto-emotion: "]), false);
+  assert.equal(hasServerEmotions(null), false);
+});
+
+test("playback shares a pending next-track check and detects freshly synced moods", async () => {
+  let reads = 0;
+  const lookup = moodLookup(async () => {
+    reads++;
+    return ["oto-emotion:christmas"];
+  });
+  const track = { id: "b", moods: ["winter"] };
+  const [next, playing] = await Promise.all([lookup(track), lookup(track)]);
+  assert.equal(reads, 1);
+  assert.ok(hasServerEmotions(next));
+  assert.ok(hasServerEmotions(playing));
+  assert.equal(moodInfo({}, playing).effect, "snow");
+});
+
+test("failed lookups do not masquerade as untagged tracks and can retry", async () => {
+  let offline = true;
+  const lookup = moodLookup(async () => {
+    if (offline) throw new Error("offline");
+    return [];
+  });
+  const track = { id: "c" };
+  await assert.rejects(lookup(track), /offline/);
+  offline = false;
+  assert.equal(hasServerEmotions(await lookup(track)), false);
 });
