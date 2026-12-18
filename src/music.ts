@@ -1,4 +1,5 @@
 export type Track = {
+  bitRate?: number | null;
   created?: string | null;
   firstSeen?: number;
   id: string;

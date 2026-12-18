@@ -733,6 +733,7 @@
     pos = 0,
     shuffled = false,
     repeat = false;
+  import AudioCache from "./AudioCache.svelte";
   let audio: HTMLAudioElement,
     time = 0,
     playing = false,
@@ -790,7 +791,7 @@
       return invoke<void>("download_update", { version, progress });
     },
     save: async () => {
-      audio.pause();
+      pausePlayback();
       checkpoint();
       await profile?.beforeUpdate();
     },
@@ -1728,6 +1729,79 @@
       )
       ?.select();
   }
+  import { mediaKey, webTransport, type Command } from "./mediaKeys";
+  function transport(action: Command) {
+    if (!audio || busy || !queue.length) return;
+    switch (action) {
+      case "play":
+        if (!wantPlayback) void play();
+        break;
+      case "pause":
+        pausePlayback();
+        break;
+      case "toggle":
+        toggle();
+        break;
+      case "stop":
+        pausePlayback();
+        audio.onloadedmetadata = null;
+        seek(0);
+        break;
+      case "next":
+        step(1);
+        break;
+      case "previous":
+        step(-1);
+        break;
+    }
+  }
+  const windowsKeys = isTauri() && navigator.platform.startsWith("Win");
+  let directKeys = false,
+    changingKeys = false,
+    keyWarning = "";
+  async function configureKeys(enabled: boolean | null) {
+    changingKeys = true;
+    try {
+      const [active, unavailable] = await invoke<[boolean, string[]]>(
+        "direct_keys",
+        { enabled },
+      );
+      directKeys = active;
+      keyWarning = unavailable.length
+        ? "Already reserved by another app: " + unavailable.join(", ")
+        : "";
+    } catch {
+      keyWarning = "Windows shortcuts could not be registered.";
+    } finally {
+      changingKeys = false;
+    }
+  }
+  let usingWebTransport = false;
+  function syncMediaKeys(track: Track, active: boolean) {
+    const info = {
+      title: track.title,
+      artist: track.artist,
+      album: track.album || "",
+    };
+    if (
+      !usingWebTransport &&
+      isTauri() &&
+      navigator.platform.startsWith("Win")
+    ) {
+      void invoke("media_keys", { ...info, playing: active }).catch(() => {
+        usingWebTransport = true;
+        syncMediaKeys(song, playing);
+      });
+      return;
+    }
+    if (!usingWebTransport) usingWebTransport = true;
+    if (!navigator.mediaSession) return;
+    webTransport(transport);
+    if (typeof MediaMetadata !== "undefined")
+      navigator.mediaSession.metadata = new MediaMetadata(info);
+    navigator.mediaSession.playbackState = active ? "playing" : "paused";
+  }
+  $: if (playedRevision >= 0 || (media && !busy)) syncMediaKeys(song, playing);
   function shortcut(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
     if (e.key.toLowerCase() === "b") {
@@ -1778,7 +1852,74 @@
     }
     if (playing) frame = requestAnimationFrame(draw);
   }
+  const streamFailure =
+    "Audio unavailable. Press Play to retry from this position.";
+  let wantPlayback = false,
+    retries = 0,
+    retryTimer = 0,
+    stallTimer = 0,
+    playbackEpoch = 0,
+    retryMessage = "",
+    stableTimer = 0;
+
+  function cancelRecovery() {
+    playbackEpoch++;
+    wantPlayback = false;
+    clearTimeout(retryTimer);
+    clearTimeout(stallTimer);
+    clearTimeout(stableTimer);
+    retryTimer = stallTimer = stableTimer = retries = 0;
+    retryMessage = "";
+  }
+  function pausePlayback() {
+    cancelRecovery();
+    audio.pause();
+  }
+  function watchBuffer() {
+    if (!media || !wantPlayback || stallTimer || retryTimer) return;
+    clearTimeout(stableTimer);
+    stallTimer = window.setTimeout(() => {
+      stallTimer = 0;
+      if (audio.readyState < 3 && !audio.ended) recoverAudio();
+    }, 12000);
+  }
+  function recoverAudio() {
+    if (!wantPlayback || retryTimer || audio.ended) return;
+    clearTimeout(stallTimer);
+    clearTimeout(stableTimer);
+    stallTimer = 0;
+    if (media && !retries && audio.error?.code === 3)
+      void invoke("invalidate_audio", { id: song.id }).catch(() => {});
+    if (!media || retries >= 4) {
+      pausePlayback();
+      error = streamFailure;
+      return;
+    }
+    const delay = [1000, 2500, 5000, 10000][retries++];
+    retryMessage = "Reconnecting audio… " + retries + " of 4";
+    retryTimer = window.setTimeout(() => {
+      retryTimer = 0;
+      if (!wantPlayback) return;
+      resumeStream();
+      void play();
+    }, delay);
+  }
+  function resumeStream() {
+    const position = time;
+    audio.onloadedmetadata = () => {
+      audio.onloadedmetadata = null;
+      if (position > 0) seek(position);
+    };
+    audio.load();
+  }
   async function play() {
+    if (retryTimer) return;
+    if (!wantPlayback && (audio.error || error === streamFailure))
+      resumeStream();
+    if (error === streamFailure) error = "";
+    wantPlayback = true;
+    const epoch = playbackEpoch;
+    watchBuffer();
     try {
       if (!ctx) {
         ctx = new AudioContext();
@@ -1790,10 +1931,15 @@
           .connect(ctx.destination);
       }
       await ctx.resume();
+      if (epoch !== playbackEpoch || !wantPlayback) return;
       await audio.play();
     } catch (e) {
-      if ((e as Error).name !== "AbortError")
+      if (epoch !== playbackEpoch || (e as Error).name === "AbortError") return;
+      if (audio.error && media) recoverAudio();
+      else if (wantPlayback) {
+        cancelRecovery();
         error = "Playback failed. Check your connection or try another track.";
+      }
     }
   }
   let labelTimer: number;
@@ -1846,18 +1992,12 @@
           }
           switch (action) {
             case "play":
-              if (audio.paused) await play();
-              break;
             case "pause":
-              audio.pause();
-              break;
+            case "stop":
             case "toggle":
-              if (audio.paused) await play();
-              else audio.pause();
-              break;
             case "next":
             case "previous":
-              step(action === "next" ? 1 : -1);
+              transport(action);
               break;
             case "mute":
               if (volume > 0) audibleVolume = volume;
@@ -1882,8 +2022,8 @@
     }
   }
   function toggle() {
-    if (audio.paused) play();
-    else audio.pause();
+    if (audio.paused && !wantPlayback) play();
+    else pausePlayback();
   }
   function planned(list: Track[], mode: Mode, previous?: Track) {
     return plan(list, { ...prefs, mode }, profile?.recent, context, previous);
@@ -1955,7 +2095,7 @@
     load((pos + n + queue.length) % queue.length, true);
   }
   let audioNotice = "";
-  function audioChanged(
+  async function audioChanged(
     id: string,
     owner: Profile,
     words: string,
@@ -1975,14 +2115,21 @@
     if (profile !== owner) return;
     const track = library.find((t) => t.id === id);
     if (track && durationAfter > 0) track.duration = durationAfter;
+    try {
+      await invoke("invalidate_audio", { id });
+    } catch {
+      message += " Clear the audio cache before replaying this song.";
+    }
+    if (profile !== owner) return;
     if (song.id !== id) return;
-    audio.pause();
+    pausePlayback();
     load(pos, false);
     audioNotice = message;
     audio.preload = "metadata";
     audio.load();
   }
   function load(i: number, start: boolean, seconds = 0) {
+    cancelRecovery();
     profile?.finish("skipped");
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
@@ -2108,7 +2255,7 @@
 
   async function signOut() {
     try {
-      audio.pause();
+      pausePlayback();
       profile?.finish("interrupted");
       await profile?.flush();
       await invoke("disconnect");
@@ -2154,7 +2301,7 @@
       localStorage.method = apiKey ? "key" : "password";
       localStorage.server = url;
       localStorage.user = user;
-      audio.pause();
+      pausePlayback();
       profile?.finish("interrupted");
       await profile?.flush();
       scope = JSON.stringify([url, user]) + ":";
@@ -2615,6 +2762,7 @@
     });
     navigator.mediaDevices?.addEventListener("devicechange", nameOutput);
     window.addEventListener("oto-control", controls);
+    if (windowsKeys) void configureKeys(null);
     window.addEventListener("oto-toggle", toggle);
     return () => {
       cancelAnimationFrame(frame);
@@ -2657,6 +2805,15 @@
 {/if}
 <svelte:window
   onkeydown={(e) => {
+    const action = mediaKey(
+      e,
+      page === "Lyrics Studio" || page === "Audio Studio",
+    );
+    if (action) {
+      e.preventDefault();
+      if (!e.repeat) transport(action);
+      return;
+    }
     if (fullLyrics) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -2692,7 +2849,15 @@
     progress = 0;
     lastPosition = NaN;
   }}
+  onwaiting={watchBuffer}
+  onstalled={watchBuffer}
   onplaying={() => {
+    clearTimeout(stallTimer);
+    clearTimeout(retryTimer);
+    clearTimeout(stableTimer);
+    stallTimer = retryTimer = 0;
+    retryMessage = "";
+    if (retries) stableTimer = window.setTimeout(() => (retries = 0), 10000);
     playedRevision = revision;
     playing = true;
     void checkPlaybackMoods();
@@ -2714,14 +2879,14 @@
     checkpoint();
   }}
   onended={() => {
+    cancelRecovery();
     profile?.finish("completed");
     if (page === "Audio Studio" || (page === "Lyrics Studio" && marks.length))
       return;
     if (repeatOne) load(pos, true);
     else step(1, true);
   }}
-  onerror={() =>
-    (error = "Audio unavailable. Check the stream or choose another song.")}
+  onerror={recoverAudio}
 ></audio>
 
 {#if showTags}
@@ -2888,8 +3053,8 @@
           : "Local demo"}
     </button>
   </header>
-  {#if error || storageWarning}<div role="alert">
-      {error || storageWarning}
+  {#if retryMessage || error || storageWarning}<div role="alert">
+      {retryMessage || error || storageWarning}
     </div>{/if}
   <div class="layers pages">
     {#key page}
@@ -3351,6 +3516,38 @@
               {/if}
             </div>
             {#if isTauri()}
+              {#if windowsKeys}
+                <div
+                  class="appearance"
+                  role="group"
+                  aria-labelledby="keys-title"
+                >
+                  <h2 id="keys-title">
+                    <Icon name="monitor" size={19} /> Media keys
+                  </h2>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={directKeys}
+                      disabled={changingKeys}
+                      onchange={(e) => configureKeys(e.currentTarget.checked)}
+                    />
+                    Send media keys directly to Oto
+                  </label>
+                  <p class="hint">
+                    While Oto is open, it takes priority over other players,
+                    even in the tray. Turn this off to let Windows choose.
+                  </p>
+                  {#if directKeys}
+                    <p class="hint">
+                      Hold Ctrl + Shift and press F5 for Previous, F6 for
+                      Play/Pause, F7 for Next or F8 for Stop.
+                    </p>
+                  {/if}
+                  {#if keyWarning}<p role="alert">{keyWarning}</p>{/if}
+                </div>
+              {/if}
+              <AudioCache {library} />
               <div
                 role="group"
                 aria-labelledby="updates-title"
@@ -4335,8 +4532,12 @@
     <button title="Previous" onclick={() => step(-1)}>
       <Icon name="prev" size={18} />
     </button>
-    <button title={playing ? "Pause" : "Play"} class="gold" onclick={toggle}>
-      <Icon name={playing ? "pause" : "play"} />
+    <button
+      title={wantPlayback ? "Pause" : "Play"}
+      class="gold"
+      onclick={toggle}
+    >
+      <Icon name={wantPlayback ? "pause" : "play"} />
     </button>
     <button title="Next" onclick={() => step(1)}>
       <Icon name="next" size={18} />

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_name;
+mod media_keys;
+mod audio_cache;
 mod bridge;
 mod controller;
 mod desktop;
@@ -41,6 +43,7 @@ struct Session {
     base: Url,
     login: Login,
     key: String,
+    versions: Mutex<std::collections::HashMap<String,String>>,
 }
 fn vault(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
     keyring::Entry::new(&app.config().identifier, "Navidrome")
@@ -54,6 +57,7 @@ fn forget(app: &tauri::AppHandle) -> Result<(), String> {
 }
 #[derive(Clone, Default)]
 struct Server {
+    cache: Arc<Mutex<audio_cache::Cache>>,
     current: Arc<Mutex<Option<Arc<Session>>>>,
     port: u16,
 }
@@ -138,7 +142,7 @@ async fn library_songs(s: &Session) -> Result<Vec<Value>, String> {
         for song in page {
             let id = song["id"].as_str().ok_or("Song identifier missing from library page.")?;
             if seen.insert(id.to_string()) {
-                songs.push(json!({"id":id,"created":song["created"],"title":song["title"],"artist":song["artist"],"album":song["album"],"duration":song["duration"],"cover":song["coverArt"],"genre":song["genre"],"genres":song["genres"],"moods":song["moods"],"artists":song["artists"],"artistId":song["artistId"],"albumId":song["albumId"],"albumArtist":song["albumArtist"],"discNumber":song["discNumber"],"track":song["track"]}));
+                songs.push(json!({"id":id,"size":song["size"],"modified":song["modified"],"bitRate":song["bitRate"],"created":song["created"],"title":song["title"],"artist":song["artist"],"album":song["album"],"duration":song["duration"],"cover":song["coverArt"],"genre":song["genre"],"genres":song["genres"],"moods":song["moods"],"artists":song["artists"],"artistId":song["artistId"],"albumId":song["albumId"],"albumArtist":song["albumArtist"],"discNumber":song["discNumber"],"track":song["track"]}));
             }
         }
         if songs.len() == before {
@@ -148,6 +152,10 @@ async fn library_songs(s: &Session) -> Result<Vec<Value>, String> {
     if songs.is_empty() {
         return Err("No songs returned by search3. Check your library access.".into());
     }
+    *s.versions.lock().unwrap() = songs.iter().map(|song| (
+        song["id"].as_str().unwrap().to_owned(),
+        json!([song["size"],song["duration"],song["created"],song["modified"]]).to_string()
+    )).collect();
     Ok(songs)
 }
 
@@ -212,6 +220,7 @@ async fn connect(
             .map_err(|_| "HTTP initialization failed")?,
         base,
         login,
+        versions: Default::default(),
         key: Uuid::new_v4().simple().to_string(),
     };
     if s.login.api_key {
@@ -283,6 +292,12 @@ async fn media(
         .clone()
         .filter(|s| s.key == key)
         .ok_or(StatusCode::NOT_FOUND)?;
+    let target = if kind == "audio" { audio_cache::Target::new(&state, &s, &id) } else { None };
+    if let Some(cache) = &target {
+        if let Some(response) = cache.read(&headers).await {
+            return Ok(response);
+        }
+    }
     let mut req = match kind.as_str() {
         "audio" => s.request("stream").query(&[("format", "mp3")]),
         "thumb" => s.request("getCoverArt").query(&[("size", "96")]),
@@ -312,7 +327,11 @@ async fn media(
             out = out.header(name, value)
         }
     }
-    Ok(out.body(Body::from_stream(res.bytes_stream())).unwrap())
+    let body = match target {
+        Some(cache) => cache.stream(res),
+        None => Body::from_stream(res.bytes_stream()),
+    };
+    Ok(out.body(body).unwrap())
 }
 fn show(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -346,7 +365,18 @@ fn take_controls(state: tauri::State<Transport>) -> Vec<String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    // WebView2 otherwise publishes a second, play/pause-only session that
+    // can take the media keys away from the native transport controls.
+    #[cfg(windows)]
+    {
+        let mut args = std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        args.push(" --disable-features=HardwareMediaKeyHandling,MediaSessionService");
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Pending::default())
         .manage(storage::Store::default())
@@ -367,9 +397,12 @@ fn main() {
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             listener.set_nonblocking(true)?;
             let state = Server {
+                cache: Arc::new(Mutex::new(audio_cache::Cache::open(app.path().app_cache_dir()?.join("audio-v1")))),
                 port: listener.local_addr()?.port(),
                 ..Default::default()
             };
+            #[cfg(windows)]
+            app.manage(media_keys::Session::default());
             app.manage(state.clone());
             app.manage(controller::Presets::default());
             app.manage(controller::LibraryRequests::default());
@@ -454,6 +487,8 @@ fn main() {
             updates::install_update,
             connect,
             refresh_library,
+            audio_cache::audio_storage,
+            audio_cache::invalidate_audio,
             disconnect,
             lyrics,
             lyric_files::search_lyrics,
@@ -483,6 +518,8 @@ fn main() {
             storage::local_profile,
             storage::save_local,
             take_controls,
+            media_keys::media_keys,
+            media_keys::direct_keys,
             audio_name::name_audio
         ])
         .run(tauri::generate_context!())

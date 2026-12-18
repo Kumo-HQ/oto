@@ -63,6 +63,22 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 
 **Keep me signed in** saves one login in Windows Credential Manager or macOS Keychain after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
 
+### Keyboard controls
+
+Use your keyboard’s **Play/Pause**, **Next**, **Previous** and **Stop** media keys. Pause keeps your place. Stop returns to the beginning of the song. In the background, the operating system chooses which media session receives these keys.
+
+On Windows, enable **Settings → Media keys → Send media keys directly to Oto** to give Oto priority while it runs, including in the tray. This also enables **Ctrl + Shift + F5 / F6 / F7 / F8** for Previous, Play/Pause, Next and Stop respectively. Turn it off to return control to Windows.
+
+With Oto focused, use **Space** to play or pause and **Ctrl + ← / →** (**⌘ + ← / →** on Mac) to move through the queue. These shortcuts leave text fields and studio editing controls alone.
+
+### Audio cache and stream recovery
+
+Open **Settings → Audio cache** to see how much music is stored on this device. Adjust the slider from **Off** to **100 GB** (default **5 GB**). The library estimate uses track durations and source bitrates, assuming 192 kbps when unknown. Navidrome transcoding can change the actual size.
+
+Oto saves complete MP3 streams up to 64 MiB as you listen. It removes the least recently played files first. The limit covers all accounts on the device, with separate files for each server and user. **Clear cache** removes local audio copies without changing Navidrome or listening history. Setting the limit to **Off** also clears the cache.
+
+Cached songs can replay during a network interruption in an active session. Starting a new session still requires Navidrome. When a stream fails or stops buffering, Oto retries up to four times from the last playback position. Pause or switch songs to cancel.
+
 ### Library refresh
 
 Oto checks the connected library every 30 minutes. In **Settings → Connection**, choose 15 minutes, 30 minutes, 1 hour, 3 hours or **Manual only**. **Sync now** checks immediately. Navidrome must finish scanning the music files before Oto can see them.

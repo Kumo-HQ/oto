@@ -5,6 +5,8 @@ edition="2021"
 [build-dependencies]
 tauri-build= { version = "2", features = [] }
 [dependencies]
+tower-http = { version="0.6", features= ["fs"] }
+futures-util="0.3"
 httpdate="1"
 sha2 = "0.11"
 rusqlite = {version="0.37",features= ["bundled"] }
@@ -20,9 +22,10 @@ tokio= {version="1",features= ["net", "sync", "time"] }
 keyring= {version="3",features= ["windows-native", "apple-native"] }
 tauri-plugin-updater = "2"
 [target.'cfg(windows)'.dependencies]
+tauri-plugin-global-shortcut = "2"
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Media", "Foundation", "Win32_System_WinRT", "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-app-kit = {version="0.3.2",default-features=false,features=["NSWindow","NSScreen","NSResponder","NSPanel","NSGraphics","NSColor","NSView"]}
+objc2-app-kit = {version="0.3.2",default-features=false,features= ["NSWindow", "NSScreen", "NSResponder", "NSPanel", "NSGraphics", "NSColor", "NSView"] }
