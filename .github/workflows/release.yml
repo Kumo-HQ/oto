@@ -82,7 +82,7 @@ jobs:
           mkdir installers dmg
           ditto "$app" dmg/Oto.app
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Oto -srcfolder dmg -format UDZO installers/Oto-macOS-universal.dmg
+          hdiutil create -size 256m -fs HFS+ -volname Oto -srcfolder dmg -format UDZO installers/Oto-macOS-universal.dmg
           hdiutil verify installers/Oto-macOS-universal.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
