@@ -37,20 +37,60 @@
   let rows: { id: number; text: string; offset: number; parts?: Part[] }[] = [];
   let start:
     { x: number; y: number; box: Box; resize: boolean; id: number } | undefined;
-  let overflow = 0;
-  function followLine(node: HTMLElement) {
+  import { islandLines, islandProgress } from "./island";
+  let gap = 0,
+    near = true;
+  onMount(() => {
+    if (!island) return;
+    let stopped = false,
+      timer = 0;
+    async function update() {
+      try {
+        const state = await invoke<[number, boolean] | null>("island_state");
+        if (state) [gap, near] = state;
+      } catch {
+        near = true;
+      }
+      if (!stopped) timer = window.setTimeout(update, playing ? 125 : 500);
+    }
+    void update();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
+  $: halves = island
+    ? islandLines(line, rows[2]?.parts, title, artist, gap > 0)
+    : [];
+  $: fills = islandProgress(halves, fraction);
+  function followLine(node: HTMLElement, progress: number) {
+    let excess = 0;
+    const scroll = () =>
+      (node.style.transform =
+        "translateX(-" +
+        Math.round(
+          excess * Math.max(0, Math.min(1, (progress - 0.12) / 0.76)),
+        ) +
+        "px)");
     const measure = () => {
-      overflow = Math.max(
+      excess = Math.max(
         0,
         node.scrollWidth -
           (node.parentElement?.clientWidth ?? node.scrollWidth),
       );
+      scroll();
     };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     if (node.parentElement) observer.observe(node.parentElement);
     measure();
-    return { destroy: () => observer.disconnect() };
+    return {
+      update(value: number) {
+        progress = value;
+        scroll();
+      },
+      destroy: () => observer.disconnect(),
+    };
   }
   function begin(e: PointerEvent) {
     if (
@@ -223,34 +263,38 @@
   </div>
 {/snippet}
 {#if island}
-  <div class="island" class:playing aria-label="Lyric Island">
-    <div class="pill">
-      <div class="levels" aria-hidden="true">
-        {#each [0, 1, 2, 3, 4] as i}<i
-            style:transform={"scaleY(" + (0.16 + (bars[i] || 0) * 0.84) + ")"}
-          ></i>{/each}
+  <div
+    class="island"
+    class:playing={playing && !near}
+    aria-label="Lyric Island"
+  >
+    {#each halves as half, i}
+      {#if i === 1}<div class="camera" style:width={gap + "px"}></div>{/if}
+      <div class="side" class:left={gap > 0 && i === 0} class:right={i === 1}>
+        {#if i === 0}
+          <div class="levels" aria-hidden="true">
+            {#each [0, 1, 2, 3, 4] as j}
+              <i
+                style:transform={"scaleY(" +
+                  (0.16 + (bars[j] || 0) * 0.84) +
+                  ")"}
+              ></i>
+            {/each}
+          </div>
+        {/if}
+        {#key title + ":" + rows[2]?.id + ":" + half.text}
+          <div class="islandLine">
+            <span
+              use:followLine={fills[i]}
+              class:sweep={karaoke && !!line}
+              style:--progress={fills[i] * 100 + "%"}
+            >
+              <ReadingText text={half.text} parts={half.parts} />
+            </span>
+          </div>
+        {/key}
       </div>
-      {#key title + ":" + rows[2]?.id + ":" + line}
-        <div class="islandLine">
-          <span
-            use:followLine
-            style:transform={"translateX(-" +
-              Math.round(
-                overflow * Math.max(0, Math.min(1, (fraction - 0.12) / 0.76)),
-              ) +
-              "px)"}
-            class:sweep={karaoke && !!line}
-            style:--progress={fraction * 100 + "%"}
-          >
-            {#if line}
-              <ReadingText text={line} parts={rows[2]?.parts} />
-            {:else}
-              {title}{artist ? " · " + artist : ""}
-            {/if}
-          </span>
-        </div>
-      {/key}
-    </div>
+    {/each}
   </div>
 {:else if mini}
   <div
@@ -348,33 +392,45 @@
   .island {
     display: flex;
     justify-content: center;
-    align-items: flex-start;
-    padding: 2px 10px;
+    align-items: stretch;
+    height: 100vh;
     pointer-events: none;
     opacity: 0;
-    transform: translateY(-8px) scale(0.96);
-    transform-origin: top;
-    transition:
-      opacity 220ms ease,
-      transform 280ms ease;
+    transition: opacity 100ms ease;
   }
   .island.playing {
     opacity: 1;
-    transform: none;
   }
-  .pill {
+  .side,
+  .camera {
+    background: #000;
+  }
+  .camera {
+    flex: none;
+  }
+  .side {
+    min-width: 0;
     display: flex;
     align-items: center;
-    gap: 12px;
-    max-width: 100%;
-    background: #09080bf7;
+    gap: 9px;
     color: #fff3e4;
-    padding: 7px 21px 7px 17px;
+    padding: 0 14px;
     box-sizing: border-box;
-    min-height: 42px;
-    border: 1px solid #ffffff24;
-    border-radius: 28px;
-    box-shadow: 0 3px 8px #0005;
+    border-radius: 0 0 14px 14px;
+  }
+  .side.left,
+  .side.right {
+    flex: 1;
+    max-width: 50%;
+  }
+  .side.left {
+    justify-content: flex-end;
+    border-bottom-right-radius: 0;
+    padding-right: 8px;
+  }
+  .side.right {
+    border-bottom-left-radius: 0;
+    padding-left: 8px;
   }
   .levels {
     display: flex;
@@ -383,18 +439,18 @@
   }
   .levels i {
     width: 3px;
-    height: 16px;
+    height: 12px;
     background: #ffb563;
     transition: transform 95ms linear;
   }
   .levels i:nth-child(even) {
-    height: 20px;
+    height: 16px;
   }
   .islandLine {
     min-width: 0;
     overflow: hidden;
     font:
-      600 16px/1.45 -apple-system,
+      600 clamp(12px, 48vh, 15px)/1.15 -apple-system,
       system-ui,
       sans-serif;
     animation: rise 0.24s ease-out;

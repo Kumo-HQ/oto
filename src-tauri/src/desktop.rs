@@ -224,17 +224,68 @@ fn configure_island(window: &objc2_app_kit::NSWindow) {
             | Behavior::Stationary
             | Behavior::IgnoresCycle,
     );
-    window.setLevel(NSStatusWindowLevel);
-    if let Some(screen) = window.screen() {
-        let screen_frame = screen.frame();
-        let visible = screen.visibleFrame();
-        let safe_top =
-            screen_frame.origin.y + screen_frame.size.height - screen.safeAreaInsets().top;
-        let mut point = screen_frame.origin;
-        point.x += (screen_frame.size.width - window.frame().size.width) / 2.0;
-        point.y = safe_top.min(visible.origin.y + visible.size.height) - 4.0;
-        window.setFrameTopLeftPoint(point);
+    // Draw in the menu bar band, above its background but below pop-up menus.
+    window.setLevel(NSStatusWindowLevel + 1);
+    island_frame(window);
+}
+
+#[cfg(target_os = "macos")]
+fn island_frame(window: &objc2_app_kit::NSWindow) -> Option<(f64, bool)> {
+    let screen = window.screen()?;
+    let bounds = screen.frame();
+    let left = screen.auxiliaryTopLeftArea();
+    let right = screen.auxiliaryTopRightArea();
+    let top = bounds.origin.y + bounds.size.height;
+    let notch = screen.safeAreaInsets().top;
+    let start = left.origin.x + left.size.width;
+    let end = right.origin.x;
+    let (center, gap, height) =
+        if notch > 0.0 && end > start && left.size.width > 0.0 && right.size.width > 0.0 {
+            ((start + end) / 2.0, end - start, notch)
+        } else {
+            let visible = screen.visibleFrame();
+            (
+                bounds.origin.x + bounds.size.width / 2.0,
+                0.0,
+                (top - visible.origin.y - visible.size.height).clamp(24.0, 38.0),
+            )
+        };
+    let mut frame = window.frame();
+    frame.size.width = (gap + 460.0).min(bounds.size.width);
+    frame.size.height = height;
+    frame.origin.x = center - frame.size.width / 2.0;
+    frame.origin.y = top - height;
+    if window.frame() != frame {
+        window.setFrame_display(frame, true);
     }
+    let pointer = window.mouseLocationOutsideOfEventStream();
+    let near = (-12.0..=frame.size.width + 12.0).contains(&pointer.x)
+        && (-10.0..=height + 2.0).contains(&pointer.y);
+    Some((gap, near))
+}
+
+#[tauri::command]
+pub async fn island_state(window: WebviewWindow) -> Option<(f64, bool)> {
+    if window.label() != "island" {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let layer = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let Ok(ptr) = layer.ns_window() else { return };
+                // SAFETY: the retained layer owns this NSWindow on AppKit's main thread.
+                if let Some(native) = unsafe { ptr.cast::<objc2_app_kit::NSWindow>().as_ref() } {
+                    let _ = send.send(island_frame(native));
+                }
+            })
+            .ok()?;
+        receive.await.ok().flatten()
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 #[tauri::command]

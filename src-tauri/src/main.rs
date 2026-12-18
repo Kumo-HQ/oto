@@ -467,6 +467,7 @@ fn main() {
             bridge::navidrome_moods,
             bridge::bridge_undo,
             desktop::desktop_window,
+            desktop::island_state,
             desktop::lyrics_fullscreen,
             desktop::desktop_monitors,
             desktop::mini_action,

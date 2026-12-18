@@ -3609,9 +3609,9 @@
                     </div>
                   {/if}
                   <p class="hint">
-                    Show the current lyric just below the camera or menu bar.
-                    The island lets clicks pass through and hides when playback
-                    pauses.
+                    Read across both sides of the camera notch. On other
+                    displays, lyrics sit in the center of the menu bar. Move the
+                    pointer there to reveal your menus.
                   </p>
                 </div>
               {/if}
