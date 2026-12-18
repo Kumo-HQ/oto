@@ -77,7 +77,7 @@ jobs:
           npm run tauri build -- --config "$PWD/release.json" --target universal-apple-darwin --bundles app
           app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Oto.app
           binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$binary"
+          lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
           mkdir installers dmg
           ditto "$app" dmg/Oto.app
