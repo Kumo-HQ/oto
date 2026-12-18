@@ -36,7 +36,7 @@ def build(app, output):
         "filesystem": "HFS+",
         "files": [str(app)],
         "symlinks": {"Applications": "/Applications"},
-        "hide_extensions": ["Oto.app"],
+        # Let Finder decide whether to show extensions. SetFile changes the signed bundle.
         "background": str(ASSETS / "background.png"),
         "window_rect": ((120, 120), SIZE),
         "icon_locations": POSITIONS,
