@@ -20,6 +20,8 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
+          - os: macos-latest
+            platform: macos-universal
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -39,6 +41,9 @@ jobs:
             src-tauri/target/release/deps
             src-tauri/target/release/build
             src-tauri/target/release/.fingerprint
+            src-tauri/target/*-apple-darwin/release/deps
+            src-tauri/target/*-apple-darwin/release/build
+            src-tauri/target/*-apple-darwin/release/.fingerprint
           key: oto-${{ matrix.platform }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - run: npm run check
@@ -59,6 +64,26 @@ jobs:
           if ($files.Count -ne 1) { throw "Expected one installer" }
           New-Item -ItemType Directory installers
           Copy-Item -LiteralPath $files[0].FullName installers/Oto-Windows-x64.exe
+      - name: Test and package macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm run build
+          cargo test --locked --release --manifest-path src-tauri/Cargo.toml --target "$(rustc -vV | awk '/^host:/ {print $2}')"
+          npm run tauri build -- --config "$PWD/release.json" --target universal-apple-darwin --bundles app
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Oto.app
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$binary"
+          codesign --verify --deep --strict "$app"
+          mkdir installers dmg
+          ditto "$app" dmg/Oto.app
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Oto -srcfolder dmg -format UDZO installers/Oto-macOS-universal.dmg
+          hdiutil verify installers/Oto-macOS-universal.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.platform }}
@@ -84,9 +109,10 @@ jobs:
         run: |
           set -euo pipefail
           test -s Oto-Windows-x64.exe
+          test -s Oto-macOS-universal.dmg
           sha256sum Oto-* > SHA256SUMS.txt
           latest=false
           if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then latest=true; fi
           gh release create "v$VERSION" Oto-* SHA256SUMS.txt --target "$GITHUB_SHA" \
             --latest="$latest" --title "Oto $VERSION" \
-            --notes "Windows x64 installer. This build is unsigned. See SHA256SUMS.txt for checksums. Built from $GITHUB_SHA."
+            --notes "Windows x64 (unsigned) and macOS 12+ for Apple Silicon and Intel (ad hoc signed, unnotarized). Your operating system may block installation. The optional automatic mood analyzer requires Windows x64. See SHA256SUMS.txt for checksums. Built from $GITHUB_SHA."

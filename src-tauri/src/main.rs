@@ -43,12 +43,12 @@ struct Session {
 }
 fn vault(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
     keyring::Entry::new(&app.config().identifier, "Navidrome")
-        .map_err(|_| "Windows Credential Manager is unavailable.".into())
+        .map_err(|_| "The system credential store is unavailable.".into())
 }
 fn forget(app: &tauri::AppHandle) -> Result<(), String> {
     match vault(app)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Could not remove the saved login from Windows Credential Manager.".into()),
+        Err(_) => Err("Could not remove the saved login from the system credential store.".into()),
     }
 }
 #[derive(Clone, Default)]
@@ -119,7 +119,7 @@ async fn connect(
             Err(keyring::Error::NoEntry) => return Ok(Value::Null),
             Err(_) => {
                 return Err(
-                    "Cannot read Windows Credential Manager. Retry or sign in again.".into(),
+                    "Cannot read the system credential store. Retry or sign in again.".into(),
                 )
             }
         }
@@ -212,9 +212,9 @@ async fn connect(
                 .is_err()
             {
                 warning = Some(if forget(&app).is_ok() {
-                    "Connected for this session only. Windows could not save the login."
+                    "Connected for this session only. Oto could not save the login."
                 } else {
-                    "Windows could not update the login. A previous account may reconnect on restart."
+                    "Oto could not update the login. A previous account may reconnect on restart."
                 });
             }
         } else {
@@ -369,7 +369,7 @@ fn main() {
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("Oto")
                 .menu(&menu)
-                .show_menu_on_left_click(false)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => app.exit(0),
                     part @ ("mini" | "lyrics" | "wave" | "edit") => desktop::toggle(app, part),
@@ -382,7 +382,7 @@ fn main() {
                     _ => (),
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if matches!(
+                    if !cfg!(target_os = "macos") && matches!(
                         event,
                         TrayIconEvent::Click {
                             button: MouseButton::Left,

@@ -21,7 +21,7 @@
       const data = await profile.history();
       if (!data)
         notice =
-          "Listening history is available in the Windows app when local storage is connected.";
+          "Listening history is available in the desktop app when local storage is connected.";
       rows = data || [];
       now = Date.now();
     } catch {

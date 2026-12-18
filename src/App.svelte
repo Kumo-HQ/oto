@@ -1514,7 +1514,7 @@
       ?.select();
   }
   function shortcut(e: KeyboardEvent) {
-    if (!e.ctrlKey || e.shiftKey || e.altKey || e.repeat) return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
     if (e.key.toLowerCase() === "b") {
       e.preventDefault();
       toggleSidebar();
@@ -1899,7 +1899,7 @@
     busy = true;
     error = "";
     try {
-      if (!isTauri()) throw "Use the Windows app to connect.";
+      if (!isTauri()) throw "Use the desktop app to connect.";
       const data = await invoke<{
         media: string;
         songs: Track[];
@@ -3014,7 +3014,7 @@
                     </label>
                     <p>
                       {remember
-                        ? "Windows Credential Manager stores your login. "
+                        ? "Your system credential store saves your login. "
                         : ""}Use HTTPS for remote servers.
                     </p>
                     <button class="gold" disabled={busy}>
@@ -3068,6 +3068,8 @@
                 <Icon name="waveform" size={19} />Emotions
               </h2>
               {#if !checkedAnalyzer}<p class="hint">Checking installation...</p>
+              {:else if !available && navigator.platform.startsWith("Mac")}
+                <p class="hint">Automatic mood detection requires Windows x64. Use Manage tags to set moods manually on this Mac.</p>
               {:else if !available}
                 <div class="analyzerSetup">
                   <div>

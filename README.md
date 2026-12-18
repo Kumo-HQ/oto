@@ -1,10 +1,13 @@
 # Oto
 
-Oto is a Windows music player for Navidrome. Shuffle your entire library, sing along with timed lyrics, and let the artwork and mood of each song change the room. You can try the built-in *Midnight Rain* demo without a server.
+Oto is a Windows and macOS music player for Navidrome. Shuffle your entire library, sing along with timed lyrics, and let the artwork and mood of each song change the room. You can try the built-in *Midnight Rain* demo without a server.
 
-[Download for Windows x64](https://github.com/Kumo-HQ/oto/releases/latest/download/Oto-Windows-x64.exe) | [Releases and SHA-256 checksums](https://github.com/Kumo-HQ/oto/releases/latest)
+[Download for Windows x64](https://github.com/Kumo-HQ/oto/releases/latest/download/Oto-Windows-x64.exe) | [Download for macOS](https://github.com/Kumo-HQ/oto/releases/latest/download/Oto-macOS-universal.dmg) | [Releases and SHA-256 checksums](https://github.com/Kumo-HQ/oto/releases/latest)
 
-Run the installer to install Oto. Windows may warn about an unknown publisher because the installer is unsigned. Each successful release build on `main` publishes a new version.
+- **Windows x64** — Run the EXE installer. Windows may warn about an unknown publisher because the installer is unsigned.
+- **macOS 12 or later** — Open the universal DMG and drag Oto into Applications. It contains Apple Silicon and Intel builds. The app is ad hoc signed and has no Apple notarization, so Gatekeeper may block it. Automatic mood analysis currently requires Windows x64. You can still set moods manually.
+
+Each push to `main` runs the tests and packages both installers. GitHub publishes a versioned release after both builds pass.
 
 [Build on Windows](#build-on-windows) · [Connect to Navidrome](#connect-to-navidrome) · [Presets](#presets-and-oto-recommend) · [Atmospheres](#emotion-atmospheres) · [Desktop overlays](#desktop)
 
@@ -37,7 +40,7 @@ Launch `src-tauri/target/release/oto.exe`. Close the window to keep listening fr
 
 Open **Settings**, enter the server base URL without `/rest`, and choose a username and password or an API key. API keys require a server that supports `tokenInfo`. Use HTTPS for remote connections. Oto indexes songs through paginated `search3` requests and requests MP3 streams on demand. Seeking depends on server support.
 
-**Keep me signed in** saves one login in Windows Credential Manager after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
+**Keep me signed in** saves one login in Windows Credential Manager or macOS Keychain after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
 
 ## Listening
 
@@ -129,7 +132,7 @@ The authenticated controller status includes `emotion` (tags, personal, primary,
 
 ![Oto mini player on the left with separate karaoke lyrics and waveform overlays on the right](docs/desktop.png)
 
-Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray to toggle three independent features. They start off and Oto remembers your choices on this PC.
+Use **Settings → Mini player** and **Settings → Desktop overlays** or right-click Oto in the Windows tray or open its macOS menu bar menu to toggle three independent features. They start off and Oto remembers your choices on this PC.
 
 - **Mini player** stays on top and accepts clicks. Drag the song title to move it. Use its buttons to change volume, skip tracks, pause, return to Oto or close the mini player. The small window icon beside Search also toggles it.
 - **Desktop lyrics** shows the previous, current and next lines when a track has timed lyrics.
@@ -234,7 +237,7 @@ One-click restore requires the exact edited audio and lyric version. Later tag o
 
 ## Publish synced lyrics
 
-[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager. Enter a base URL such as `http://192.168.1.50:4534` using the server’s LAN IP and published port. Do not append `/health`. HTTP sends the key and lyrics unencrypted and is limited to private IPs and loopback. Use HTTPS outside a trusted LAN.
+[Oto Bridge](https://github.com/Kumo-HQ/oto-bridge) is an optional Docker service with write access to your music folder. Connect to Navidrome, then use **Settings → Oto Bridge** to test and save a separate bridge URL and key in Windows Credential Manager or macOS Keychain. Enter a base URL such as `http://192.168.1.50:4534` using the server’s LAN IP and published port. Do not append `/health`. HTTP sends the key and lyrics unencrypted and is limited to private IPs and loopback. Use HTTPS outside a trusted LAN.
 
 In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**. Check the audio path relative to the shared folder, preview the LRC and confirm. Navidrome may supply a virtual path. If real paths are unavailable, enter the relative filename manually. The bridge backs up existing lyrics, and Oto reads the server's synced lyrics back for verification. Publishing is manual by default. Under **Settings → Oto Bridge → Automatic publishing**, enable either option after testing your connection.
 
@@ -245,7 +248,7 @@ In **Lyrics Studio**, save the timeline locally, then choose **Publish lyrics**.
 
 ## Local data
 
-Oto stores metadata, tags, presets, lyric edits, playback settings, queue order, position and listening history in %LOCALAPPDATA%\music.oto.desktop\oto.sqlite3, separated by server and username. These records survive sign-out. Existing WebView data is imported on first use and retained as a backup. Credentials stay separate in Windows Credential Manager.
+Oto stores metadata, tags, presets, lyric edits, playback settings, queue order, position and listening history on Windows in %LOCALAPPDATA%\music.oto.desktop\oto.sqlite3, separated by server and username. These records survive sign-out. Existing WebView data is imported on first use and retained as a backup. Credentials stay separate in Windows Credential Manager or macOS Keychain.
 
 Listening history stays on this PC. Discovery and Smart Shuffle count a track after 30 seconds of playback or half its duration, whichever comes first. Seeking forward does not add listening time. The database records elapsed playback and how a listen ended so future statistics can distinguish skips from completed tracks.
 

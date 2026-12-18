@@ -49,7 +49,7 @@
       message = forget
         ? "Bridge credentials removed."
         : check
-          ? "Connected. Saved in Windows Credential Manager."
+          ? "Connected. Saved in the system credential store."
           : info
             ? "Saved for this Navidrome account."
             : "";
