@@ -9,14 +9,15 @@ Run Oto-Windows-x64.exe and follow the installer. Windows may show an unknown pu
 ## macOS 12 or later
 
 1. Open Oto-macOS-universal.dmg on an Apple Silicon or Intel Mac.
-2. Drag Oto into Applications.
-3. Open Oto from Applications.
+2. Drag the Oto icon on the left onto the Applications folder on the right. Wait for the copy to finish.
+3. Open **Applications → Oto**. Launching the copy on the disk image prevents in-app updates.
+4. Once Oto opens, eject the disk image in Finder.
 
 ### If Apple cannot verify Oto
 
 Oto is ad hoc signed and has not been notarized by Apple. Only follow these steps if you trust the build and downloaded it from [Oto’s GitHub releases](https://github.com/Kumo-HQ/oto/releases).
 
-1. Try opening Oto from **Applications** and dismiss the verification warning.
+1. Try opening Oto from **Applications** and dismiss the verification warning with **Done** or **Cancel**. Don’t click **Move to Trash** for this warning.
 2. Open **System Settings → Privacy & Security** and scroll to **Security**. On macOS Monterey, use **System Preferences → Security & Privacy → General**.
 3. Click **Open Anyway** next to Oto, authenticate if prompted, then click **Open**.
 

@@ -79,13 +79,12 @@ jobs:
           binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           lipo "$app/Contents/MacOS/$binary" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
-          mkdir installers dmg
+          mkdir installers
           COPYFILE_DISABLE=1 tar -czf installers/Oto-macOS-universal.app.tar.gz -C "$(dirname "$app")" Oto.app
-          ditto "$app" dmg/Oto.app
-          cp INSTALL.md "dmg/Install Oto.txt"
-          ln -s /Applications dmg/Applications
-          hdiutil create -size 256m -fs HFS+ -volname Oto -srcfolder dmg -format UDZO installers/Oto-macOS-universal.dmg
-          hdiutil verify installers/Oto-macOS-universal.dmg
+          python3 -m venv "$RUNNER_TEMP/oto-dmg"
+          py="$RUNNER_TEMP/oto-dmg/bin/python"
+          "$py" -m pip install dmgbuild==1.6.7 ds_store==1.3.4 mac_alias==2.2.4
+          "$py" packaging/macos/build.py "$app" installers/Oto-macOS-universal.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.platform }}
