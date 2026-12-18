@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { newestFirst, type QueueSource } from "./librarySync";
   import Icon from "./Icon.svelte";
   import DiscFace from "./DiscFace.svelte";
   import Artwork from "./Artwork.svelte";
@@ -20,17 +21,29 @@
     random?: boolean,
     context?: View,
     mode?: Mode,
+    source?: QueueSource,
   ) => void;
   export let selectedMode: Mode;
-  let view: View = "Songs",
+  type Tab = View | "Recently Added";
+  let view: Tab = "Songs",
     selected: Group | null = null,
     previous = "",
     previousPage = 1,
     previousScroll = 0;
-  const views: View[] = ["Songs", "Artists", "Albums"];
+  const views: Tab[] = ["Songs", "Artists", "Albums", "Recently Added"];
   let root: HTMLDivElement;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  $: groups = groupsFor(library, view);
+  $: context = view === "Recently Added" ? "Songs" : view;
+  $: groups = groupsFor(library, context);
+  $: pool = view === "Recently Added" ? newestFirst(library) : library;
+  $: selection = selected
+    ? (groups.find((g) => g.id === selected?.id)?.tracks ?? [])
+    : pool;
+  $: source = {
+    query: query.trim(),
+    group: selected?.id,
+    recent: view === "Recently Added",
+  };
   $: matches = groups.filter((g) =>
     query
       .trim()
@@ -38,10 +51,8 @@
       .split(/\s+/)
       .every((term) => (g.name + " " + g.artist).toLowerCase().includes(term)),
   );
-  $: showSongs = selected !== null || view === "Songs";
-  $: songs = showSongs
-    ? matchSongs(selected?.tracks || library, query, tags)
-    : [];
+  $: showSongs = selected !== null || context === "Songs";
+  $: songs = showSongs ? matchSongs(selection, query, tags) : [];
 
   $: pageSize = showSongs ? 50 : 24;
   $: count = showSongs ? songs.length : matches.length;
@@ -58,7 +69,7 @@
       if (section) section.scrollTop = y;
     });
   }
-  export function reset(next: View = "Songs", search = "") {
+  export function reset(next: Tab = "Songs", search = "") {
     view = next;
     selected = null;
     query = search;
@@ -111,7 +122,7 @@
       aria-label="Search"
       placeholder={selected
         ? "Search within selection"
-        : view === "Songs"
+        : context === "Songs"
           ? "Search songs, artists, albums or tags"
           : view === "Artists"
             ? "Search artists"
@@ -124,7 +135,7 @@
     {#if showSongs}
       {#if selected}<button
           disabled={!songs.length}
-          onclick={() => choose(songs, 0, false, view)}
+          onclick={() => choose(songs, 0, false, context, selectedMode, source)}
         >
           Play
         </button>{/if}
@@ -132,7 +143,7 @@
         class="gold"
         disabled={!songs.length}
         title={"Shuffle · " + selectedMode}
-        onclick={() => choose(songs, 0, true, view, selectedMode)}
+        onclick={() => choose(songs, 0, true, context, selectedMode, source)}
       >
         <Icon name="shuffle" size={18} />{selected ? "Shuffle" : "Shuffle all"}
       </button>
@@ -149,7 +160,8 @@
         {#each songs.slice(start, start + pageSize) as s, i (s.id)}
           <button
             class="track"
-            onclick={() => choose(songs, start + i, false, view)}
+            onclick={() =>
+              choose(songs, start + i, false, context, selectedMode, source)}
           >
             <strong>
               <Artwork
@@ -204,6 +216,9 @@
 </div>
 
 <style>
+  nav {
+    flex-wrap: wrap;
+  }
   nav,
   .detail {
     display: flex;

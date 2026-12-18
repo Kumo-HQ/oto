@@ -34,6 +34,8 @@ export class Profile {
       if (
         [
           "order",
+          "libraryInterval",
+          "firstSeen",
           "resume",
           "tags",
           "tagAliases",

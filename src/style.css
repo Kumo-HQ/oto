@@ -1099,3 +1099,7 @@ select option { background: #291c29; color: #fff0de }
 .updateDialog::backdrop { background:#100812aa; }
 .updateDialog strong { color:var(--gold); }
 .updateDialog progress { width:100%; accent-color:var(--gold); }
+
+.libraryRefresh { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-top:18px; }
+.libraryRefresh label { display:grid; gap:7px; flex:1; min-width:165px; }
+.libraryRefresh button { display:flex; align-items:center; justify-content:center; gap:9px; min-height:42px; color:var(--gold); }

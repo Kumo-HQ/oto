@@ -1,4 +1,6 @@
 export type Track = {
+  created?: string | null;
+  firstSeen?: number;
   id: string;
   title: string;
   artist: string;

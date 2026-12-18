@@ -10,6 +10,14 @@
       delay: enter && !reduced.matches ? 45 : 0,
     });
   }
+  import {
+    intervals,
+    refreshMinutes,
+    markFirstSeen,
+    candidates,
+    mergeQueue,
+    type QueueSource,
+  } from "./librarySync";
   import AudioStudio from "./AudioStudio.svelte";
   import Studio from "./Studio.svelte";
   import { applyTiming, retime, type Cuts } from "./timing";
@@ -1335,6 +1343,8 @@
     const choice = matches.find((m) => m.id === req.id);
     if (!choice || !choice.tracks.length) return { error: "Selection changed" };
     const result = selection(choice, library, req.mode);
+    queueSource =
+      choice.kind === "library" || result.original === library ? {} : null;
     original = result.original;
     queue = result.queue;
     context =
@@ -1354,7 +1364,7 @@
   function playMix(id: string) {
     const item = catalog.find((x) => x.id === id);
     if (item?.tracks.length && !busy)
-      choose(item.tracks, 0, true, "Songs", item.mode);
+      choose(item.tracks, 0, true, "Songs", item.mode, { preset: id });
   }
   $: sourceKey = pickingAlbums ? ("albums" as const) : ("songs" as const);
   $: chosenIds = draft[sourceKey] || [];
@@ -1471,6 +1481,93 @@
     browser?.reset("Songs", "");
   }
 
+  let queueSource: QueueSource | null = {};
+  let syncMinutes = 30,
+    syncTimer = 0,
+    syncingLibrary = false,
+    syncError = "";
+  let lastSync: Date | undefined,
+    addedSongs = 0;
+
+  let nextRefresh = 0;
+  function catchUpSync() {
+    if (
+      document.visibilityState === "visible" &&
+      nextRefresh &&
+      Date.now() >= nextRefresh
+    )
+      void syncLibrary();
+  }
+  function scheduleSync() {
+    clearTimeout(syncTimer);
+    nextRefresh = media && syncMinutes ? Date.now() + syncMinutes * 60000 : 0;
+    if (nextRefresh)
+      syncTimer = window.setTimeout(syncLibrary, syncMinutes * 60000);
+  }
+  function setSyncMinutes(value: string) {
+    syncMinutes = refreshMinutes(Number(value));
+    profile?.save({ libraryInterval: JSON.stringify(syncMinutes) });
+    scheduleSync();
+  }
+  function rememberDates(owner: Profile, tracks: Track[]) {
+    const previous = owner.read("firstSeen");
+    const dates = JSON.stringify(markFirstSeen(tracks, previous, Date.now()));
+    if (owner.docs.firstSeen !== dates) owner.save({ firstSeen: dates });
+  }
+  function extendQueue(added?: Set<string>) {
+    const pool = candidates(queueSource, context, library, catalog, searchTags);
+    const merged = mergeQueue(
+      queue,
+      original,
+      pos,
+      library,
+      added ? pool.filter((t) => added.has(t.id)) : pool,
+      shuffled ? queueMode : null,
+      prefs.gap,
+      (list) => planned(list, queueMode, song),
+    );
+    original = merged.original;
+    queue = merged.queue;
+    checkpoint();
+  }
+  async function syncLibrary() {
+    const owner = profile,
+      session = media;
+    if (!owner || !session || syncingLibrary) return;
+    if (busy || updating) {
+      scheduleSync();
+      return;
+    }
+    syncingLibrary = true;
+    syncError = "";
+    clearTimeout(syncTimer);
+    try {
+      const data = await invoke<{ songs: Track[]; cacheFailed: boolean }>(
+        "refresh_library",
+      );
+      if (owner !== profile || session !== media) return;
+      const known = new Set(library.map((t) => t.id));
+      const added = new Set(
+        data.songs.filter((t) => !known.has(t.id)).map((t) => t.id),
+      );
+      rememberDates(owner, data.songs);
+      library = data.songs;
+      // Wait until preset membership and filters reflect the new library.
+      await tick();
+      if (owner !== profile || session !== media) return;
+      extendQueue(added);
+      addedSongs = added.size;
+      lastSync = new Date();
+      if (data.cacheFailed)
+        syncError =
+          "Library refreshed, but the local cache could not be updated.";
+    } catch (e) {
+      if (owner === profile) syncError = "Sync failed. " + String(e);
+    } finally {
+      syncingLibrary = false;
+      scheduleSync();
+    }
+  }
   function configure(next: Preferences) {
     prefs = next;
     profile?.save({ playback: JSON.stringify(prefs) });
@@ -1524,6 +1621,7 @@
     activePreset = "";
     presetMode = "";
     context = "Songs";
+    queueSource = {};
     queueMode = prefs.mode;
     shuffled = false;
     savedQueue = undefined;
@@ -1543,6 +1641,7 @@
         repeat,
         volume: audio.volume,
         queueMode,
+        queueSource,
         context,
       }),
     };
@@ -1575,6 +1674,12 @@
           const base = resolve(saved.original);
           shuffled =
             base.length === list.length && base.some((t) => t.id === state.id);
+          queueSource =
+            state.queueSource === undefined
+              ? list.length === library.length && context === "Songs"
+                ? {}
+                : null
+              : state.queueSource;
           original = shuffled ? base : list;
           queue = list;
         }
@@ -1789,7 +1894,15 @@
     random = false,
     view: Context = "Songs",
     mode: Mode = selectedMode,
+    source: QueueSource | null = null,
   ) {
+    queueSource =
+      source && activePreset && !source.preset
+        ? {
+            ...source,
+            preset: rules[activePreset]?.id || "saved:" + activePreset,
+          }
+        : source;
     repeatOne = false;
     original = list;
     context = view;
@@ -2047,8 +2160,16 @@
       scope = JSON.stringify([url, user]) + ":";
       const next = await new Profile(scope, (m) => (storageWarning = m)).open();
       media = data.media;
+      syncMinutes = refreshMinutes(next.read("libraryInterval"));
+      rememberDates(next, data.songs);
       library = original = queue = data.songs;
       useProfile(next);
+      lastSync = new Date();
+      addedSongs = 0;
+      syncError = "";
+      scheduleSync();
+      await tick();
+      if (queue !== library) extendQueue();
       go("Library");
       error =
         data.warning ||
@@ -2443,6 +2564,7 @@
           scheduleMood();
         })
         .catch(() => {});
+    document.addEventListener("visibilitychange", catchUpSync);
     const cleanupDesktop = setupDesktop();
     const weekClock = window.setInterval(() => {
       const now = Date.now();
@@ -2466,6 +2588,8 @@
       URL.revokeObjectURL(loop);
       cleanupDesktop?.();
       clearInterval(weekClock);
+      clearTimeout(syncTimer);
+      document.removeEventListener("visibilitychange", catchUpSync);
       clearInterval(reporter);
       clearTimeout(moodTimer);
       clearTimeout(labelTimer);
@@ -3161,6 +3285,37 @@
                     </button>
                   </fieldset>
                 </form>{/if}
+              {#if media}
+                <div class="libraryRefresh">
+                  <label>
+                    Refresh library
+                    <Dropdown
+                      value={syncMinutes}
+                      options={intervals}
+                      change={setSyncMinutes}
+                    />
+                  </label>
+                  <button
+                    disabled={busy || syncingLibrary || updating}
+                    onclick={syncLibrary}
+                  >
+                    <Icon name="sync" size={17} />{syncingLibrary
+                      ? "Syncing…"
+                      : "Sync now"}
+                  </button>
+                </div>
+                <p class="hint" role="status">
+                  {syncError ||
+                    (syncingLibrary
+                      ? "Checking Navidrome for new songs…"
+                      : "Last synced " +
+                        lastSync?.toLocaleString() +
+                        " · " +
+                        library.length +
+                        " songs" +
+                        (addedSongs ? " · " + addedSongs + " new" : ""))}
+                </p>
+              {/if}
             </div>
             {#if isTauri()}
               <div

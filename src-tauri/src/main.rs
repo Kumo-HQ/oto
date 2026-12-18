@@ -103,6 +103,70 @@ impl Session {
         Ok(root)
     }
 }
+async fn library_songs(s: &Session) -> Result<Vec<Value>, String> {
+    let mut songs = vec![];
+    let mut seen = HashSet::new();
+    let mut offset = 0;
+    loop {
+        let mut data = s
+            .api(
+                "search3",
+                &[
+                    ("query", ""),
+                    ("artistCount", "0"),
+                    ("albumCount", "0"),
+                    ("songCount", "500"),
+                    ("songOffset", &offset.to_string()),
+                ],
+            )
+            .await?;
+        let result = data.get_mut("searchResult3")
+            .and_then(Value::as_object_mut)
+            .ok_or("Incomplete library response. Try syncing again.")?;
+        let Some(rows) = result.get_mut("song") else {
+            break;
+        };
+        if rows.is_null() {
+            break;
+        }
+        let page = rows.as_array_mut().ok_or("Invalid library page.")?;
+        if page.is_empty() {
+            break;
+        }
+        offset += page.len();
+        let before = songs.len();
+        for song in page {
+            let id = song["id"].as_str().ok_or("Song identifier missing from library page.")?;
+            if seen.insert(id.to_string()) {
+                songs.push(json!({"id":id,"created":song["created"],"title":song["title"],"artist":song["artist"],"album":song["album"],"duration":song["duration"],"cover":song["coverArt"],"genre":song["genre"],"genres":song["genres"],"moods":song["moods"],"artists":song["artists"],"artistId":song["artistId"],"albumId":song["albumId"],"albumArtist":song["albumArtist"],"discNumber":song["discNumber"],"track":song["track"]}));
+            }
+        }
+        if songs.len() == before {
+            return Err("Server repeated a page. Full library sync stopped.".into());
+        }
+    }
+    if songs.is_empty() {
+        return Err("No songs returned by search3. Check your library access.".into());
+    }
+    Ok(songs)
+}
+
+// Refresh metadata without replacing the session used by active media streams.
+#[tauri::command]
+async fn refresh_library(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Server>,
+) -> Result<Value, String> {
+    let session = state.current.lock().unwrap().clone().ok_or("Sign in to Navidrome first.")?;
+    let songs = library_songs(&session).await?;
+    if !state.current.lock().unwrap().as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)) {
+        return Err("Navidrome session changed.".into());
+    }
+    let profile = format!("{}:", json!([session.login.url, session.login.user]));
+    let cache_failed = storage::cache(&app, &profile, &songs).is_err();
+    Ok(json!({"songs": songs, "cacheFailed": cache_failed}))
+}
+
 #[tauri::command]
 async fn connect(
     app: tauri::AppHandle,
@@ -160,45 +224,7 @@ async fn connect(
     } else {
         s.api("ping", &[]).await?;
     }
-    let mut songs = vec![];
-    let mut seen = HashSet::new();
-    let mut offset = 0;
-    loop {
-        let mut data = s
-            .api(
-                "search3",
-                &[
-                    ("query", ""),
-                    ("artistCount", "0"),
-                    ("albumCount", "0"),
-                    ("songCount", "500"),
-                    ("songOffset", &offset.to_string()),
-                ],
-            )
-            .await?;
-        let Some(page) = data["searchResult3"]["song"].as_array_mut() else {
-            break;
-        };
-        if page.is_empty() {
-            break;
-        }
-        offset += page.len();
-        let before = songs.len();
-        for song in page {
-            let Some(id) = song["id"].as_str() else {
-                continue;
-            };
-            if seen.insert(id.to_string()) {
-                songs.push(json!({"id":id,"title":song["title"],"artist":song["artist"],"album":song["album"],"duration":song["duration"],"cover":song["coverArt"],"genre":song["genre"],"genres":song["genres"],"moods":song["moods"],"artists":song["artists"],"artistId":song["artistId"],"albumId":song["albumId"],"albumArtist":song["albumArtist"],"discNumber":song["discNumber"],"track":song["track"]}));
-            }
-        }
-        if songs.len() == before {
-            return Err("Server repeated a page. Full library sync stopped.".into());
-        }
-    }
-    if songs.is_empty() {
-        return Err("No songs returned by search3. Check your library access.".into());
-    }
+    let songs = library_songs(&s).await?;
     let media = format!("http://127.0.0.1:{}/{}", state.port, s.key);
 
     let mut warning = None;
@@ -421,6 +447,7 @@ fn main() {
             updates::download_update,
             updates::install_update,
             connect,
+            refresh_library,
             disconnect,
             lyrics,
             lyric_files::search_lyrics,

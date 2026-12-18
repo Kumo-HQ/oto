@@ -62,6 +62,14 @@ Open **Settings**, enter the server base URL without `/rest`, and choose a usern
 
 **Keep me signed in** saves one login in Windows Credential Manager or macOS Keychain after a successful sync. Sign out or select **Forget saved login** to remove it. Uncheck the option for a session-only login. The server address and username remain in local WebView storage. After syncing, Oto restores the current track paused.
 
+### Library refresh
+
+Oto checks the connected library every 30 minutes. In **Settings → Connection**, choose 15 minutes, 30 minutes, 1 hour, 3 hours or **Manual only**. **Sync now** checks immediately. Navidrome must finish scanning the music files before Oto can see them.
+
+Open **Library → Recently Added** for the newest songs first. Oto uses the dates supplied by Navidrome. When a date is missing, it remembers when the song first appeared after the initial import.
+
+Refreshing leaves the current stream, playback position and history alone. New songs join the remaining shuffle queue without changing the order of existing tracks. Artist, album, search and preset queues only receive matching additions. Ordered queues append new songs. A failed request leaves the library available for another attempt.
+
 ## Listening
 
 - Open an album to play it in disc and track order. Hover over an album cover or focus it with the keyboard to reveal the disc.
