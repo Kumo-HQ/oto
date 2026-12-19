@@ -966,6 +966,10 @@ select option { background: #291c29; color: #fff0de }
 .matches details {padding:13px 0;border-bottom:1px solid var(--line)}
 .matches summary {cursor:pointer;overflow-wrap:anywhere}
 .matches pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:22vh;overflow:auto;font:inherit;line-height:1.7;color:#d5bbc5}
+.queueDownload {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:8px}
+.queueDownload progress {flex:1;min-width:48px;width:0;height:8px;accent-color:var(--gold)}
+.queueDownload small {font-size:13px;color:#dfbbc9;overflow-wrap:anywhere}
+.queueDownload button {display:flex;align-items:center;gap:8px;color:var(--gold);font-size:14px;padding:5px 9px;border:1px solid var(--line);border-radius:7px}
 .recordColumn .queue button {padding:6px 8px;gap:10px;font-size:15px}
 .recordColumn .queue small {font-size:13px}
 @media(max-height:690px) {

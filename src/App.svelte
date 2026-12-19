@@ -58,7 +58,7 @@
     return owner?.read("jp:mode:" + id) || "auto";
   }
   $: syncReadings =
-    !!uploads.furigana &&
+    !offline && !!uploads.furigana &&
     !!media &&
     isTauri() &&
     playedRevision === revision &&
@@ -113,7 +113,7 @@
       owner === profile &&
       track.id === song.id &&
       furigana &&
-      !!uploads.furigana &&
+      !offline && !!uploads.furigana &&
       playedRevision === revision;
     async function exchange(local?: Reading) {
       if (!syncEnabled || !active() || syncError) return false;
@@ -365,6 +365,7 @@
   }
 
   function prepareNext() {
+    if (offline) return;
     const owner = profile;
     if (
       !owner ||
@@ -573,6 +574,7 @@
       : "discovered";
   }
   function publishOnPlayback() {
+    if (offline) return;
     if (
       !pendingUpload ||
       !media ||
@@ -599,7 +601,7 @@
     const state = kind === "edited" ? "Local changes" : "Local only";
     recordSync({ state });
     owner?.save({ ["lyrics:origin:" + id]: JSON.stringify(kind) });
-    if (!media || !owner || !uploads[kind]) return;
+    if (offline || !media || !owner || !uploads[kind]) return;
     sync = { state: "Uploading…" };
     void publishAutomatically({
       kind,
@@ -656,6 +658,7 @@
     if (automatic) void autoFind();
   }
   async function autoFind() {
+    if (offline) return;
     const version = revision;
     if (
       rejected ||
@@ -727,6 +730,7 @@
     apiKey = false,
     remember = true,
     retry = false,
+    offline = false,
     media = "",
     scope = "demo:",
     busy = false,
@@ -823,6 +827,7 @@
   let moodChecked = -1,
     checkingMood = -1;
   async function checkPlaybackMoods() {
+    if (offline) return;
     if (!media || checkingMood === revision || moodChecked === revision) return;
     const version = revision,
       track = song,
@@ -921,6 +926,7 @@
       owner = profile,
       m = moods[id];
     if (!owner || !media || !isTauri()) return;
+    if (offline) return;
     const tags = moodInfo(m, song.moods).tags;
     if (
       mode === "auto" &&
@@ -1004,6 +1010,7 @@
     profile?.save({ ["emotion:" + id]: JSON.stringify(m) });
   }
   function scheduleMood(delay = 3200) {
+    if (offline) return;
     if (
       !available ||
       !autoMood ||
@@ -1233,6 +1240,7 @@
   }
   $: if (
     recommend &&
+    !offline &&
     !busy &&
     profile &&
     library.length &&
@@ -1506,7 +1514,7 @@
   }
   function scheduleSync() {
     clearTimeout(syncTimer);
-    nextRefresh = media && syncMinutes ? Date.now() + syncMinutes * 60000 : 0;
+    nextRefresh = media && !offline && syncMinutes ? Date.now() + syncMinutes * 60000 : 0;
     if (nextRefresh)
       syncTimer = window.setTimeout(syncLibrary, syncMinutes * 60000);
   }
@@ -1536,6 +1544,78 @@
     queue = merged.queue;
     checkpoint();
   }
+  let downloadingQueue = false,
+    stoppingQueue = false,
+    downloadReady = 0,
+    downloadTotal = 0,
+    downloadNote = "";
+
+  async function downloadQueue() {
+    if (downloadingQueue || offline || !media || !queue.length) return;
+    const base = media;
+    const ids = [...new Set(queue.map(track => track.id))];
+    downloadingQueue = true;
+    stoppingQueue = false;
+    downloadTotal = ids.length;
+    downloadReady = 0;
+    downloadNote = "";
+    let failed = 0;
+    try {
+      const { missing, generation } = await invoke<{ missing: string[]; generation: number }>(
+        "queue_download", { media: base, ids, generation: null },
+      );
+      downloadReady = ids.length - missing.length;
+      for (const id of missing) {
+        if (stoppingQueue || media !== base || offline) break;
+        const ok = await invoke<boolean>("queue_download", { media: base, ids: [id], generation });
+        if (ok) downloadReady++;
+        else failed++;
+      }
+      downloadNote = stoppingQueue ? "Stopped" : failed ? failed + " failed. Retry to fill gaps." : "Ready offline";
+    } catch (e) {
+      downloadNote = String(e);
+    } finally {
+      downloadNote = downloadReady + " / " + downloadTotal + " saved · " + downloadNote;
+      downloadingQueue = stoppingQueue = false;
+    }
+  }
+
+  async function useCachedSongs() {
+    if (!media || busy || syncingLibrary || offline) return;
+    busy = true;
+    syncError = "";
+    try {
+      const tracks = await invoke<Track[]>("offline_library");
+      checkpoint();
+      offline = true;
+      scheduleSync();
+      savedQueue = undefined;
+      clearTimeout(moodTimer);
+      prepared = undefined;
+      library = tracks;
+      const ids = new Set(tracks.map(t => t.id));
+      if (ids.has(song.id)) {
+        queue = queue.filter(t => ids.has(t.id));
+        original = original.filter(t => ids.has(t.id));
+        pos = queue.findIndex(t => t.id === song.id);
+        queuePage = Math.floor(pos / queueSize) + 1;
+        checkpoint();
+      } else {
+        pausePlayback();
+        queue = original = tracks;
+        shuffled = false;
+        context = "Songs";
+        queueSource = {};
+        load(0, false);
+      }
+      go("Library");
+    } catch (e) {
+      syncError = String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function syncLibrary() {
     const owner = profile,
       session = media;
@@ -1552,7 +1632,27 @@
         "refresh_library",
       );
       if (owner !== profile || session !== media) return;
-      const known = new Set(library.map((t) => t.id));
+      const returning = offline;
+      offline = false;
+      if (returning) {
+        savedQueue = undefined;
+        // Preserve the current playback position while restoring the online order.
+        const saved = owner.read("order");
+        const byId = new Map(data.songs.map(t => [t.id, t]));
+        const resolve = (ids: string[]) => ids.map(id => byId.get(id)).filter((t): t is Track => !!t);
+        if (Array.isArray(saved?.order) && saved.order.includes(song.id) && byId.has(song.id)) {
+          queue = resolve(saved.order);
+          shuffled = Array.isArray(saved.original);
+          original = shuffled ? resolve(saved.original) : queue;
+          pos = queue.findIndex(t => t.id === song.id);
+          queuePage = Math.floor(pos / queueSize) + 1;
+          const state = owner.read("resume");
+          queueSource = state?.queueSource ?? null;
+          if (modes.includes(state?.queueMode)) queueMode = state.queueMode;
+          context = state?.context || "Songs";
+        }
+      }
+      const known = new Set((returning ? queue : library).map((t) => t.id));
       const added = new Set(
         data.songs.filter((t) => !known.has(t.id)).map((t) => t.id),
       );
@@ -1562,7 +1662,7 @@
       await tick();
       if (owner !== profile || session !== media) return;
       extendQueue(added);
-      addedSongs = added.size;
+      addedSongs = returning ? 0 : added.size;
       lastSync = new Date();
       if (data.cacheFailed)
         syncError =
@@ -1641,7 +1741,7 @@
     if (!force && second === lastSecond) return;
     lastSecond = second;
     const changes: Record<string, string> = {
-      resume: JSON.stringify({
+      [offline ? "offlineResume" : "resume"]: JSON.stringify({
         id: song.id,
         time,
         repeat,
@@ -1652,7 +1752,7 @@
       }),
     };
     if (savedQueue !== queue) {
-      changes.order = JSON.stringify({
+      changes[offline ? "offlineOrder" : "order"] = JSON.stringify({
         order: queue.map((t) => t.id),
         original: shuffled ? original.map((t) => t.id) : null,
       });
@@ -1664,9 +1764,10 @@
     let index = 0,
       seconds = 0;
     try {
-      const state = profile?.read("resume");
+      const local = offline && profile?.read("offlineResume");
+      const state = local || profile?.read("resume");
       if (state && library.some((t) => t.id === state.id)) {
-        const saved = profile?.read("order");
+        const saved = profile?.read(local ? "offlineOrder" : "order");
         if (modes.includes(state.queueMode)) queueMode = state.queueMode;
         if (["Artists", "Albums"].includes(state.context))
           context = state.context;
@@ -1872,7 +1973,7 @@
     }, 2000);
   }
   $: planDownloads(
-    playing && wantPlayback && !busy ? media : "",
+    playing && wantPlayback && !busy && !offline && !downloadingQueue ? media : "",
     upcomingAudio(
       queue,
       pos,
@@ -1935,10 +2036,10 @@
     );
     if (media && !retries && audio.error?.code === 3)
       void invoke("invalidate_audio", { id: song.id }).catch(() => {});
-    if (!media || retries >= 4) {
+    if (offline || !media || retries >= 4) {
       logPlayback("failed");
       pausePlayback();
-      error = streamFailure;
+      error = offline ? "Cached audio unavailable. Reconnect in Settings." : streamFailure;
       return;
     }
     const delay = [1000, 2500, 5000, 10000][retries++];
@@ -2239,6 +2340,12 @@
           : "Local only",
     };
     sync = { state: media ? "Checking…" : "No lyrics" };
+    if (offline) {
+      pendingLyrics = false;
+      source = saved ?? profile?.docs["lyrics:remote:" + song.id] ?? "";
+      sync = saved ? localState : { state: source ? "Local only" : "No lyrics" };
+      return;
+    }
     pendingLyrics = !!media && !saved;
     if (media)
       invoke<any[]>("lyrics", { id: song.id })
@@ -2280,6 +2387,7 @@
                   : "") + l.value,
             )
             .join("\n");
+          profile?.save({ ["lyrics:remote:" + song.id]: source });
           sync = confirmed(result, parseLyrics(source))
             ? { state: "Verified in Navidrome" }
             : { state: source.trim() ? "On Navidrome" : "No lyrics" };
@@ -2322,6 +2430,7 @@
         url: string;
         user: string;
         apiKey: boolean;
+        offline?: boolean;
         cacheFailed: boolean;
         warning: string | null;
       } | null>("connect", {
@@ -2352,12 +2461,13 @@
       await profile?.flush();
       scope = JSON.stringify([url, user]) + ":";
       const next = await new Profile(scope, (m) => (storageWarning = m)).open();
+      offline = !!data.offline;
       media = data.media;
       syncMinutes = refreshMinutes(next.read("libraryInterval"));
       rememberDates(next, data.songs);
       library = original = queue = data.songs;
       useProfile(next);
-      lastSync = new Date();
+      lastSync = offline ? undefined : new Date();
       addedSongs = 0;
       syncError = "";
       scheduleSync();
@@ -3110,9 +3220,9 @@
       title={media ? "Connection settings" : "Connect to Navidrome"}
       onclick={() => go("Settings")}
     >
-      <i class:live={media}></i>{busy
+      <i class:live={media && !offline}></i>{busy
         ? "Connecting…"
-        : media
+        : offline ? "Offline \u00b7 " + library.length : media
           ? "Navidrome"
           : "Local demo"}
     </button>
@@ -3174,6 +3284,22 @@
                   Manage tags
                 </button>
               </div>
+              {#if media && !offline && isTauri()}
+                <div class="queueDownload">
+                  {#if downloadingQueue}
+                    <progress aria-label="Queue download" max={downloadTotal} value={downloadReady}></progress>
+                    <small>{downloadReady} / {downloadTotal}</small>
+                    <button disabled={stoppingQueue} onclick={() => (stoppingQueue = true)}>
+                      {stoppingQueue ? "Stopping…" : "Stop"}
+                    </button>
+                  {:else}
+                    <button onclick={downloadQueue} title="Save all songs in this queue for offline playback">
+                      <Icon name="download" size={16} /> Download queue
+                    </button>
+                    {#if downloadNote}<small role="status">{downloadNote}</small>{/if}
+                  {/if}
+                </div>
+              {/if}
               <div class="scroll queue" bind:this={queueList}>
                 {#each queue.slice(queueStart, queueStart + queueSize) as s, i (s.id)}
                   <button
@@ -3444,7 +3570,7 @@
               {#if media}
                 <div class="account">
                   <div>
-                    <strong><i></i> Navidrome</strong>
+                    <strong>{#if !offline}<i></i>{/if} Navidrome {offline ? "\u00b7 Offline" : ""}</strong>
                     <p>
                       Signed in as {user} · {apiKey ? "API key" : "Password"}
                     </p>
@@ -3550,6 +3676,9 @@
                 </form>{/if}
               {#if media}
                 <div class="libraryRefresh">
+                  {#if offline}
+                    <strong>{library.length} songs available offline</strong>
+                  {:else}
                   <label>
                     Refresh library
                     <Dropdown
@@ -3558,20 +3687,24 @@
                       change={setSyncMinutes}
                     />
                   </label>
+                  <button disabled={busy || syncingLibrary || updating || downloadingQueue} onclick={useCachedSongs}>
+                    <Icon name="download" size={17} /> Work offline
+                  </button>
+                  {/if}
                   <button
                     disabled={busy || syncingLibrary || updating}
                     onclick={syncLibrary}
                   >
                     <Icon name="sync" size={17} />{syncingLibrary
                       ? "Syncing…"
-                      : "Sync now"}
+                      : offline ? "Reconnect" : "Sync now"}
                   </button>
                 </div>
                 <p class="hint" role="status">
                   {syncError ||
                     (syncingLibrary
                       ? "Checking Navidrome for new songs…"
-                      : "Last synced " +
+                      : offline ? "Playing cached audio only. Reconnect to restore the full library." : "Last synced " +
                         lastSync?.toLocaleString() +
                         " · " +
                         library.length +
@@ -3612,7 +3745,9 @@
                   {#if keyWarning}<p role="alert">{keyWarning}</p>{/if}
                 </div>
               {/if}
-              <AudioCache {library} />
+              {#if !offline}
+                <AudioCache {library} locked={downloadingQueue} />
+              {/if}
               <div
                 role="group"
                 aria-labelledby="updates-title"

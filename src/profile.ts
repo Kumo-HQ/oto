@@ -33,6 +33,8 @@ export class Profile {
       const name = k.slice(this.scope.length);
       if (
         [
+          "offlineOrder",
+          "offlineResume",
           "order",
           "libraryInterval",
           "firstSeen",

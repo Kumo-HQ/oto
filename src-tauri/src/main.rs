@@ -43,6 +43,7 @@ struct Session {
     base: Url,
     login: Login,
     key: String,
+    offline: std::sync::atomic::AtomicBool,
     versions: Mutex<std::collections::HashMap<String,String>>,
 }
 fn vault(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
@@ -152,11 +153,33 @@ async fn library_songs(s: &Session) -> Result<Vec<Value>, String> {
     if songs.is_empty() {
         return Err("No songs returned by search3. Check your library access.".into());
     }
+    index_versions(s, &songs);
+    Ok(songs)
+}
+
+fn index_versions(s: &Session, songs: &[Value]) {
     *s.versions.lock().unwrap() = songs.iter().map(|song| (
         song["id"].as_str().unwrap().to_owned(),
         json!([song["size"],song["duration"],song["created"],song["modified"]]).to_string()
     )).collect();
+}
+
+fn local_tracks(app: &tauri::AppHandle, state: &Server, s: &Session) -> Result<Vec<Value>, String> {
+    let profile = format!("{}:", json!([s.login.url, s.login.user]));
+    let mut songs = storage::local_songs(app, &profile)?;
+    index_versions(s, &songs);
+    audio_cache::retain_available(state, s, &mut songs);
+    if songs.is_empty() {
+        return Err("No cached audio for this account. Connect to Navidrome and play songs with audio caching enabled first.".into());
+    }
+    s.offline.store(true, std::sync::atomic::Ordering::Release);
     Ok(songs)
+}
+
+#[tauri::command]
+fn offline_library(app: tauri::AppHandle, state: tauri::State<Server>) -> Result<Vec<Value>, String> {
+    let session = state.current.lock().unwrap().clone().ok_or("Sign in first.")?;
+    local_tracks(&app, &state, &session)
 }
 
 // Refresh metadata without replacing the session used by active media streams.
@@ -170,6 +193,7 @@ async fn refresh_library(
     if !state.current.lock().unwrap().as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)) {
         return Err("Navidrome session changed.".into());
     }
+    session.offline.store(false, std::sync::atomic::Ordering::Release);
     let profile = format!("{}:", json!([session.login.url, session.login.user]));
     let cache_failed = storage::cache(&app, &profile, &songs).is_err();
     Ok(json!({"songs": songs, "cacheFailed": cache_failed}))
@@ -220,20 +244,31 @@ async fn connect(
             .map_err(|_| "HTTP initialization failed")?,
         base,
         login,
+        offline: Default::default(),
         versions: Default::default(),
         key: Uuid::new_v4().simple().to_string(),
     };
-    if s.login.api_key {
-        let info = s.api("tokenInfo", &[]).await?;
-        s.login.user = info["tokenInfo"]["username"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .ok_or("API key login requires tokenInfo support. Try username and password.")?
-            .to_owned();
-    } else {
-        s.api("ping", &[]).await?;
-    }
-    let songs = library_songs(&s).await?;
+    let online: Result<Vec<Value>, String> = async {
+        if s.login.api_key {
+            let info = s.api("tokenInfo", &[]).await?;
+            s.login.user = info["tokenInfo"]["username"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or("API key login requires tokenInfo support. Try username and password.")?
+                .to_owned();
+        } else {
+            s.api("ping", &[]).await?;
+        }
+        library_songs(&s).await
+    }.await;
+    let songs = match online {
+        Ok(songs) => songs,
+        Err(e) if restoring && (e.starts_with("Cannot reach Navidrome") || e.starts_with("Navidrome returned HTTP 5")) => {
+            local_tracks(&app, &state, &s).map_err(|msg| format!("{e} {msg}"))?
+        }
+        Err(e) => return Err(e),
+    };
+    let offline = s.offline.load(std::sync::atomic::Ordering::Acquire);
     let media = format!("http://127.0.0.1:{}/{}", state.port, s.key);
 
     let mut warning = None;
@@ -258,8 +293,8 @@ async fn connect(
         }
     }
     let profile = format!("{}:", json!([s.login.url, s.login.user]));
-    let cache_failed = storage::cache(&app, &profile, &songs).is_err();
-    let result = json!({"media":media,"songs":songs,"user":s.login.user,"url":s.login.url,"apiKey":s.login.api_key,"warning":warning,"cacheFailed":cache_failed});
+    let cache_failed = !offline && storage::cache(&app, &profile, &songs).is_err();
+    let result = json!({"offline":offline,"media":media,"songs":songs,"user":s.login.user,"url":s.login.url,"apiKey":s.login.api_key,"warning":warning,"cacheFailed":cache_failed});
     *state.current.lock().unwrap() = Some(Arc::new(s));
     Ok(result)
 }
@@ -292,6 +327,14 @@ async fn media(
         .clone()
         .filter(|s| s.key == key)
         .ok_or(StatusCode::NOT_FOUND)?;
+    if s.offline.load(std::sync::atomic::Ordering::Acquire) {
+        if kind == "audio" {
+            if let Some(cache) = audio_cache::Target::new(&state, &s, &id) {
+                return cache.read(&headers).await.ok_or(StatusCode::NOT_FOUND);
+            }
+        }
+        return Err(StatusCode::NOT_FOUND);
+    }
     if kind == "audio" {
         if let Some(cache) = audio_cache::Target::new(&state, &s, &id) {
             if let Some(response) = cache.playback(audio_cache::stream(&s, &id), &headers).await {
@@ -500,8 +543,10 @@ fn main() {
             updates::install_update,
             connect,
             refresh_library,
+            offline_library,
             audio_cache::audio_storage,
             audio_cache::prefetch_audio,
+            audio_cache::queue_download,
             audio_cache::playback_event,
             audio_cache::invalidate_audio,
             disconnect,

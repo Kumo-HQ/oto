@@ -4,7 +4,10 @@
   import Icon from "./Icon.svelte";
   import type { Track } from "./music";
   export let library: Track[];
+  export let locked = false;
   type Stats = {
+    pinned?: number;
+    pinnedBytes?: number;
     pending: number;
     events: { at: number; message: string }[];
     bytes: number;
@@ -32,6 +35,11 @@
 
   async function update(value?: number, clear = false) {
     if (busy || (editing && value === undefined)) return;
+    if (stats?.pinned && (clear || value === 0) &&
+        !window.confirm("Remove all cached audio, including downloaded queues?")) {
+      limit = stats.limit;
+      return;
+    }
     busy = true;
     try {
       stats = await invoke<Stats>("audio_storage", {
@@ -62,12 +70,15 @@
         {size(stats.bytes)} used · {stats.count.toLocaleString()} cached
       </strong>
       <button
-        disabled={busy || !stats.bytes}
+        disabled={busy || locked || !stats.bytes}
         onclick={() => update(undefined, true)}
       >
         Clear cache
       </button>
     </div>
+    {#if stats.pinned}
+      <p class="hint">{stats.pinned} protected queue downloads · {size(stats.pinnedBytes || 0)}</p>
+    {/if}
     <label>
       <span>Maximum storage <b>{limit ? limit + " GB" : "Off"}</b></span>
       <input
@@ -75,7 +86,7 @@
         min="0"
         max="100"
         step="1"
-        disabled={busy}
+        disabled={busy || locked}
         value={limit}
         aria-valuetext={limit ? limit + " GB" : "Off"}
         oninput={(e) => {
@@ -98,8 +109,8 @@
     {/if}
     <p class="hint">
       Downloads the current song and prepares the next two across accounts on
-      this device. Least recently played songs are removed first. Set to Off to
-      clear and disable caching.
+      this device. Queue downloads are protected from automatic eviction. Clearing
+      the cache or turning it off removes them too.
     </p>
     <details>
       <summary>

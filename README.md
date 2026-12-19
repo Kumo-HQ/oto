@@ -77,7 +77,17 @@ Open **Settings → Audio cache** to see how much music is stored on this device
 
 Oto downloads complete MP3s up to 64 MiB independently of the player. Playback uses a local copy when available. If the download takes over four seconds, the player can stream directly while the download finishes. After two seconds of playback, Oto prepares the next two predictable queue entries in order. Repeat-one and unpredictable reshuffles skip unnecessary downloads. Turning the cache off disables these downloads. It removes the least recently played files first. The limit covers all accounts on the device, with separate files for each server and user. **Clear cache** removes local audio copies without changing Navidrome or listening history. Setting the limit to **Off** also clears the cache.
 
-Cached songs can replay during a network interruption in an active session. Starting a new session still requires Navidrome. When a stream fails, stops buffering or pauses unexpectedly, Oto retries up to four times from the last playback position. Pause or switch songs to cancel. **Settings → Audio cache → Playback diagnostics** shows the last 30 events for the current session, including cache activity, stream failures and retries. No song titles, server addresses or credentials are recorded there.
+### Offline playback
+
+Save your login and play music with the audio cache on. If Navidrome is unreachable on the next launch, Oto opens the saved account's playable tracks. To try this while connected, choose **Settings → Connection → Work offline**. The header shows the offline song count. Choose **Reconnect** in the same section to restore the full library without stopping the current track.
+
+Choose **Now Playing → Download queue** to save every track across all queue pages. Oto protects existing copies and downloads missing songs one at a time. Stop finishes the current transfer. Click Download queue again to pick up missing songs. If the queue exceeds your limit, raise it in **Settings → Audio cache** and retry.
+
+Offline playback uses complete cached MP3s on this device. Queue downloads are protected from automatic eviction. Other cached tracks can be evicted as the cache fills. Clearing it removes offline audio. Local lyrics and previously saved tags work without a connection. Artwork and uncached lyrics may be unavailable. An invalid login does not trigger automatic fallback.
+
+### Stream recovery
+
+When a stream fails, stops buffering or pauses unexpectedly, Oto retries up to four times from the last playback position. Pause or switch songs to cancel. **Settings → Audio cache → Playback diagnostics** shows the last 30 events for the current session, including cache activity, stream failures and retries. No song titles, server addresses or credentials are recorded there.
 
 ### Library refresh
 

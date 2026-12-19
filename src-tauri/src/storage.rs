@@ -37,6 +37,22 @@ fn access<T>(
     task(guard.as_mut().unwrap()).map_err(|_| "Could not update local database".into())
 }
 
+pub fn local_songs(app: &tauri::AppHandle, profile: &str) -> Result<Vec<Value>, String> {
+    access(app, |db| {
+        let mut stmt = db.prepare("SELECT metadata FROM songs WHERE profile=?1 ORDER BY rowid")?;
+        let rows = stmt.query_map([profile], |row| row.get::<_, String>(0))?;
+        let mut songs = Vec::new();
+        for row in rows {
+            if let Ok(song) = serde_json::from_str::<Value>(&row?) {
+                if song["id"].is_string() {
+                    songs.push(song);
+                }
+            }
+        }
+        Ok(songs)
+    })
+}
+
 pub fn cache(app: &tauri::AppHandle, profile: &str, songs: &[Value]) -> Result<(), String> {
     access(app, |db| {
         let tx = db.transaction()?;

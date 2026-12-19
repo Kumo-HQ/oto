@@ -10,6 +10,7 @@ static PREFETCH: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 static WRITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 #[derive(Default)]
 pub struct Cache {
+    pinned: std::collections::HashMap<PathBuf, u64>,
     jobs: std::collections::HashMap<(u64, PathBuf), tokio::sync::watch::Receiver<bool>>,
     events: std::collections::VecDeque<Value>,
     dir: PathBuf,
@@ -23,7 +24,17 @@ impl Cache {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(5)
             .min(100);
+        let pinned = fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "keep"))
+            .map(|path| path.with_extension("mp3"))
+            .filter_map(|path| {
+                let info = path.metadata().ok()?;
+                info.is_file().then_some((path, info.len()))
+            })
+            .collect();
         Self {
+            pinned,
             dir,
             limit: limit * GB,
             ..Default::default()
@@ -32,6 +43,17 @@ impl Cache {
     pub fn record(&mut self, message: String) {
         self.events.truncate(29);
         self.events.push_front(json!({"at":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis(),"message":message}));
+    }
+    fn pin(&mut self, path: &PathBuf) -> io::Result<()> {
+        if !self.pinned.contains_key(path) {
+            let size = path.metadata()?.len();
+            fs::write(path.with_extension("keep"), [])?;
+            self.pinned.insert(path.clone(), size);
+        }
+        Ok(())
+    }
+    fn pinned_bytes(&self) -> u64 {
+        self.pinned.values().sum()
     }
     fn prune(&self, budget: u64) -> io::Result<(u64, usize)> {
         fs::create_dir_all(&self.dir)?;
@@ -54,7 +76,7 @@ impl Cache {
         if total > budget {
             files.sort_unstable();
             for (_, path, len) in files {
-                if fs::remove_file(path).is_ok() {
+                if !self.pinned.contains_key(&path) && fs::remove_file(path).is_ok() {
                     total -= len;
                     count -= 1;
                 }
@@ -71,7 +93,7 @@ impl Cache {
             return Ok(());
         }
         let budget = self.limit - size;
-        if self.prune(budget)?.0 > budget {
+        if self.pinned_bytes() > budget || self.prune(budget)?.0 > budget {
             return Ok(());
         }
         let tmp = path.with_extension("part");
@@ -85,16 +107,23 @@ impl Cache {
         fs::create_dir_all(&self.dir)?;
         if let Some(gb) = limit {
             let gb = gb.min(100);
+            if gb > 0 && gb * GB < self.pinned_bytes() {
+                return Err(io::Error::other("Clear queue downloads before reducing the limit."));
+            }
             fs::write(self.dir.join("limit"), gb.to_string())?;
             self.limit = gb * GB;
         }
         if clear || self.limit == 0 {
             self.generation += 1;
+            for path in self.pinned.keys() {
+                let _ = fs::remove_file(path.with_extension("keep"));
+            }
+            self.pinned.clear();
         }
         let budget = if clear { 0 } else { self.limit };
         let (bytes, count) = self.prune(budget)?;
         Ok(
-            json!({"bytes":bytes,"count":count,"limit":self.limit/GB,"events":self.events,"pending":self.jobs.len()}),
+            json!({"pinned":self.pinned.len(),"pinnedBytes":self.pinned_bytes(),"bytes":bytes,"count":count,"limit":self.limit/GB,"events":self.events,"pending":self.jobs.len()}),
         )
     }
 }
@@ -111,9 +140,31 @@ pub async fn audio_storage(
     let cache = state.cache.clone();
     tokio::task::spawn_blocking(move || cache.lock().unwrap().settings(limit, clear))
         .await
-        .ok()
-        .and_then(Result::ok)
-        .ok_or_else(|| "Could not access the audio cache. Check storage permissions.".into())
+        .map_err(|_| "Storage worker stopped")?
+        .map_err(|e| if e.kind() == io::ErrorKind::Other {
+            e.to_string()
+        } else {
+            "Could not access the audio cache. Check storage permissions.".into()
+        })
+}
+
+pub fn retain_available(state: &Server, s: &Session, songs: &mut Vec<Value>) {
+    let dir = {
+        let cache = state.cache.lock().unwrap();
+        if cache.limit == 0 {
+            songs.clear();
+            return;
+        }
+        cache.dir.clone()
+    };
+    let files: HashSet<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.metadata().is_ok_and(|m| m.is_file() && m.len() > 1024))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    songs.retain(|song| files.contains(&key(s, song["id"].as_str().unwrap())));
 }
 
 fn key(s: &Session, id: &str) -> String {
@@ -139,6 +190,9 @@ pub async fn invalidate_audio(state: tauri::State<'_, Server>, id: String) -> Re
     let mut cache = state.cache.lock().unwrap();
     cache.generation += 1;
     let path = cache.dir.join(name);
+    if cache.pinned.remove(&path).is_some() {
+        let _ = fs::remove_file(path.with_extension("keep"));
+    }
     if path.exists() {
         fs::remove_file(path).map_err(|_| "Couldn't clear the previous audio.")?;
     }
@@ -325,6 +379,69 @@ pub fn stream(s: &Session, id: &str) -> reqwest::RequestBuilder {
     s.request("stream").query(&[("format", "mp3"), ("id", id)])
 }
 
+// Snapshot the queue once and protect cache hits before downloading missing songs.
+// Subsequent calls transfer a single song, keeping the player free to cancel between tracks.
+#[tauri::command]
+pub async fn queue_download(
+    state: tauri::State<'_, Server>,
+    media: String,
+    ids: Vec<String>,
+    generation: Option<u64>,
+) -> Result<Value, String> {
+    let s = state.current.lock().unwrap().clone().ok_or("Sign in first.")?;
+    if media != format!("http://127.0.0.1:{}/{}", state.port, s.key)
+        || s.offline.load(std::sync::atomic::Ordering::Acquire)
+    {
+        return Err("Reconnect to Navidrome to download music.".into());
+    }
+    let Some(generation) = generation else {
+        let cache = state.cache.clone();
+        return tokio::task::spawn_blocking(move || {
+            let mut cache = cache.lock().unwrap();
+            if cache.limit == 0 {
+                return Err(String::from("Enable Audio cache in Settings first."));
+            }
+            let mut missing = Vec::new();
+            for id in ids {
+                let path = cache.dir.join(key(&s, &id));
+                if path.is_file() {
+                    cache.pin(&path).map_err(|_| "Cannot protect downloads. Check disk permissions.")?;
+                } else {
+                    missing.push(id);
+                }
+            }
+            Ok(json!({"missing": missing, "generation": cache.generation}))
+        }).await.map_err(|_| "Storage worker stopped")?;
+    };
+    let [id] = ids.as_slice() else { return Err("Expected one track.".into()) };
+    if !s.versions.lock().unwrap().contains_key(id) {
+        return Ok(json!(false));
+    }
+    let target = Target::new(&state, &s, id).ok_or("Audio cache disabled.")?;
+    if target.generation != generation {
+        return Err("Audio cache changed. Start the download again.".into());
+    }
+    let _slot = PREFETCH.acquire().await.map_err(|_| "Download interrupted")?;
+    if !target.path.is_file() {
+        match target.download(stream(&s, id), false).await {
+            Err(reason) if reason == "Cache cleared or full" => {
+                return Err("Storage limit reached. Raise it in Settings → Audio cache and retry.".into());
+            }
+            Err(reason) if reason.starts_with("Cache write") => {
+                return Err("Cannot save audio. Check free disk space and permissions.".into());
+            }
+            Err(_) => return Ok(json!(false)),
+            Ok(_) => {}
+        }
+    }
+    let mut cache = state.cache.lock().unwrap();
+    if cache.generation != generation || !target.path.is_file() {
+        return Err("Audio cache changed. Start the download again.".into());
+    }
+    cache.pin(&target.path).map_err(|_| "Cannot protect downloads. Check disk permissions.")?;
+    Ok(json!(true))
+}
+
 #[tauri::command]
 pub async fn prefetch_audio(
     state: tauri::State<'_, Server>,
@@ -334,7 +451,7 @@ pub async fn prefetch_audio(
     let Some(session) = state.current.lock().unwrap().clone() else {
         return Ok(false);
     };
-    if media != format!("http://127.0.0.1:{}/{}", state.port, session.key)
+    if session.offline.load(std::sync::atomic::Ordering::Acquire) || media != format!("http://127.0.0.1:{}/{}", state.port, session.key)
         || !session.versions.lock().unwrap().contains_key(&id)
     {
         return Ok(false);
@@ -374,6 +491,61 @@ mod tests {
         data[..3].copy_from_slice(b"ID3");
         (cache, data)
     }
+    #[test]
+    fn offline_playback_is_scoped_and_never_streams_missing_tracks() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let (cache, data) = fixture();
+            let dir = cache.dir.clone();
+            let session = Session {
+                client: Client::new(),
+                base: Url::parse("http://127.0.0.1:1/").unwrap(),
+                login: Login { url: "test".into(), user: "listener".into(), secret: String::new(), api_key: false },
+                offline: true.into(),
+                versions: Default::default(),
+                key: "local".into(),
+            };
+            let mut songs = vec![json!({"id":"one","size":20}), json!({"id":"two"})];
+            index_versions(&session, &songs);
+            cache.save(dir.join(key(&session,"one")), 0, &data).unwrap();
+            fs::write(dir.join(key(&session,"two")).with_extension("part"), &data).unwrap();
+            let state = Server {cache: Arc::new(Mutex::new(cache)), ..Default::default()};
+            retain_available(&state, &session, &mut songs);
+            assert_eq!(songs.len(), 1);
+            let session = Arc::new(session);
+            *state.current.lock().unwrap() = Some(session.clone());
+            let play = |id: &str| media(State(state.clone()), Path(("local".into(), "audio".into(), id.into())), HeaderMap::new());
+            assert_eq!(play("one").await.unwrap().status(), StatusCode::OK);
+            assert_eq!(play("two").await.unwrap_err(), StatusCode::NOT_FOUND);
+            songs[0]["size"] = json!(21);
+            index_versions(&session, &songs);
+            retain_available(&state, &session, &mut songs);
+            assert!(songs.is_empty());
+            fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    #[test]
+    fn queue_downloads_survive_eviction_and_restart_until_explicit_clear() {
+        let (mut cache, data) = fixture();
+        let dir = cache.dir.clone();
+        let first = dir.join("first.mp3");
+        cache.save(first.clone(), 0, &data).unwrap();
+        cache.pin(&first).unwrap();
+        let mut cache = Cache::open(dir.clone());
+        cache.limit = 4096;
+        for name in ["second", "third"] {
+            cache.save(dir.join(format!("{name}.mp3")), 0, &data).unwrap();
+        }
+        assert!(first.exists());
+        assert!(!dir.join("second.mp3").exists());
+        cache.pin(&dir.join("third.mp3")).unwrap();
+        cache.save(dir.join("full.mp3"), 0, &data).unwrap();
+        assert!(!dir.join("full.mp3").exists());
+        assert_eq!(cache.settings(None, true).unwrap()["count"], 0);
+        assert!(Cache::open(dir.clone()).pinned.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn limit_lru_clear_and_late_writers() {
         let (mut cache, data) = fixture();
