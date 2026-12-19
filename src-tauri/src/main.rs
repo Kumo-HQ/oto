@@ -345,6 +345,8 @@ async fn media(
     Ok(out.body(body).unwrap())
 }
 fn show(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -535,6 +537,14 @@ fn main() {
             media_keys::direct_keys,
             audio_name::name_audio
         ])
-        .run(tauri::generate_context!())
-        .expect("Cannot start Oto");
+        .build(tauri::generate_context!())
+        .expect("Cannot start Oto")
+        .run(|_app, _event| {
+            // Lyric Island or the mini player can make has_visible_windows true
+            // even when the main player is hidden. Always target the player.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show(_app);
+            }
+        });
 }

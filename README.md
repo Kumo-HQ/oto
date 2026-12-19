@@ -183,6 +183,8 @@ The authenticated controller status includes `emotion` (tags, personal, primary,
 
 Turn on **Settings → Lyric Island** and choose **Island display**. You can also toggle it from Oto’s menu bar icon. Lyric Island works independently of the desktop lyrics overlay.
 
+Closing the main window keeps playback and Lyric Island running. Click Oto in the Dock or choose **Open Oto** from the menu bar icon to bring the player back. Choose **Quit Oto** to close all windows and stop playback.
+
 During playback, the island expands from the top edge of the screen. On a Mac with a notch, the song title and artist sit on either side of the camera, with one continuous lyric line centered inside the expanded island below it. During instrumental passages, the title and artist take the place of the lyrics.
 
 - Turn on **Karaoke highlight** to follow the current line. Long lines scroll with the music, and Japanese readings follow your language settings.
