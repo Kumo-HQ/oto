@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   recentMiss,
   nextForPreparation,
+  upcomingAudio,
   playbackProgress,
 } from "../src/preload.ts";
 import { lookup } from "../src/lookup.ts";
@@ -48,4 +49,18 @@ test("429 stops query variants without reporting a cacheable miss", async () => 
   );
   assert.equal(calls, 2);
   assert.equal(complete, false);
+});
+
+test("prefetch two predictable songs without changing the queue", () => {
+  const queue = [a, b, { ...a, id: "c" }, { ...b, id: "d" }];
+  assert.deepEqual(upcomingAudio(queue, 0, false, false), ["b", "c"]);
+  assert.deepEqual(upcomingAudio(queue, 2, false, false), ["d"]);
+  assert.deepEqual(upcomingAudio(queue, 2, false, true), ["d", "a"]);
+  assert.deepEqual(upcomingAudio(queue, 0, true, true), []);
+  assert.deepEqual(upcomingAudio([a, b], 0, false, true), ["b"]);
+  assert.deepEqual(upcomingAudio([a, a, b], 0, false, false), ["b"]);
+  assert.deepEqual(
+    queue.map((t) => t.id),
+    ["a", "b", "c", "d"],
+  );
 });

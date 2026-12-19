@@ -4,7 +4,13 @@
   import Icon from "./Icon.svelte";
   import type { Track } from "./music";
   export let library: Track[];
-  type Stats = { bytes: number; count: number; limit: number };
+  type Stats = {
+    pending: number;
+    events: { at: number; message: string }[];
+    bytes: number;
+    count: number;
+    limit: number;
+  };
   let stats: Stats | undefined;
   let limit = 5,
     busy = false,
@@ -91,15 +97,59 @@
       </p>
     {/if}
     <p class="hint">
-      Saves complete songs as you listen across accounts on this device. Least
-      recently played songs are removed first. Set to Off to clear and disable
-      caching.
+      Downloads the current song and prepares the next two across accounts on
+      this device. Least recently played songs are removed first. Set to Off to
+      clear and disable caching.
     </p>
+    <details>
+      <summary>
+        Playback diagnostics{stats.pending
+          ? " · " + stats.pending + " pending"
+          : ""}
+      </summary>
+      <p class="hint">
+        Recent activity on this device. Cleared when Oto closes.
+      </p>
+      <button disabled={busy} onclick={() => update()}>Refresh</button>
+      <ol>
+        {#each stats.events ?? [] as entry}
+          <li>
+            <time>
+              {new Date(entry.at).toLocaleTimeString()}
+            </time>{entry.message}
+          </li>
+        {:else}
+          <li>No playback events yet.</li>
+        {/each}
+      </ol>
+    </details>
   {/if}
   {#if warning}<p role="alert">{warning}</p>{/if}
 </div>
 
 <style>
+  summary {
+    cursor: pointer;
+    color: #ffbd77;
+    margin-top: 14px;
+  }
+  ol {
+    list-style: none;
+    padding: 0;
+    max-height: 190px;
+    overflow: auto;
+    font-size: 13px;
+  }
+  li {
+    display: flex;
+    gap: 14px;
+    padding: 5px 0;
+  }
+  time {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+    white-space: nowrap;
+  }
   .usage,
   label span {
     display: flex;

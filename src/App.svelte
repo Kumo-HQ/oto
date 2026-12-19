@@ -318,7 +318,12 @@
     );
     manualJob = job;
   }
-  import { nextForPreparation, recentMiss, playbackProgress } from "./preload";
+  import {
+    upcomingAudio,
+    nextForPreparation,
+    recentMiss,
+    playbackProgress,
+  } from "./preload";
   let prepareLyrics = false,
     prepareMood = false,
     playedRevision = -1;
@@ -1852,6 +1857,38 @@
     }
     if (playing) frame = requestAnimationFrame(draw);
   }
+  // Only prefetch a stable queue. Never start lyrics, analysis or history for these tracks.
+  let prefetchTimer = 0,
+    prefetchEpoch = 0;
+  function planDownloads(base: string, ids: string[]) {
+    const epoch = ++prefetchEpoch;
+    clearTimeout(prefetchTimer);
+    if (!base || !ids.length || !isTauri()) return;
+    prefetchTimer = window.setTimeout(async () => {
+      for (const id of ids) {
+        if (epoch !== prefetchEpoch || !wantPlayback || audio.paused) return;
+        await invoke("prefetch_audio", { media: base, id }).catch(() => false);
+      }
+    }, 2000);
+  }
+  $: planDownloads(
+    playing && wantPlayback && !busy ? media : "",
+    upcomingAudio(
+      queue,
+      pos,
+      repeatOne,
+      repeat && !(shuffled && prefs.reshuffle),
+    ),
+  );
+
+  function logPlayback(reason: string) {
+    if (media && isTauri())
+      void invoke("playback_event", {
+        reason,
+        seconds: Math.max(0, Math.floor(time || 0)),
+        attempt: retries,
+      }).catch(() => {});
+  }
   const streamFailure =
     "Audio unavailable. Press Play to retry from this position.";
   let wantPlayback = false,
@@ -1859,12 +1896,14 @@
     retryTimer = 0,
     stallTimer = 0,
     playbackEpoch = 0,
+    pauseTimer = 0,
     retryMessage = "",
     stableTimer = 0;
 
   function cancelRecovery() {
     playbackEpoch++;
     wantPlayback = false;
+    clearTimeout(pauseTimer);
     clearTimeout(retryTimer);
     clearTimeout(stallTimer);
     clearTimeout(stableTimer);
@@ -1880,17 +1919,24 @@
     clearTimeout(stableTimer);
     stallTimer = window.setTimeout(() => {
       stallTimer = 0;
-      if (audio.readyState < 3 && !audio.ended) recoverAudio();
+      if (audio.readyState < 3 && !audio.ended) recoverAudio("stall");
     }, 12000);
   }
-  function recoverAudio() {
+  function recoverAudio(reason = "error") {
     if (!wantPlayback || retryTimer || audio.ended) return;
     clearTimeout(stallTimer);
     clearTimeout(stableTimer);
     stallTimer = 0;
+    const code = audio.error?.code;
+    logPlayback(
+      code
+        ? ["error", "abort", "network", "decode", "source"][code] || reason
+        : reason,
+    );
     if (media && !retries && audio.error?.code === 3)
       void invoke("invalidate_audio", { id: song.id }).catch(() => {});
     if (!media || retries >= 4) {
+      logPlayback("failed");
       pausePlayback();
       error = streamFailure;
       return;
@@ -2772,6 +2818,8 @@
       clearTimeout(syncTimer);
       document.removeEventListener("visibilitychange", catchUpSync);
       clearInterval(reporter);
+      planDownloads("", []);
+      cancelRecovery();
       clearTimeout(moodTimer);
       clearTimeout(labelTimer);
       navigator.mediaDevices?.removeEventListener("devicechange", nameOutput);
@@ -2852,6 +2900,8 @@
   onwaiting={watchBuffer}
   onstalled={watchBuffer}
   onplaying={() => {
+    clearTimeout(pauseTimer);
+    if (retryMessage) logPlayback("resumed");
     clearTimeout(stallTimer);
     clearTimeout(retryTimer);
     clearTimeout(stableTimer);
@@ -2874,6 +2924,20 @@
     draw();
   }}
   onpause={() => {
+    // load() can also emit pause. Ignore transient pauses and deliberate controls.
+    clearTimeout(pauseTimer);
+    if (media && playing && wantPlayback && !audio.ended && !retryTimer) {
+      const epoch = playbackEpoch;
+      pauseTimer = window.setTimeout(() => {
+        if (
+          epoch === playbackEpoch &&
+          wantPlayback &&
+          audio.paused &&
+          !audio.ended
+        )
+          recoverAudio("pause");
+      }, 800);
+    }
     playing = false;
     profile?.finish("paused");
     checkpoint();
@@ -2886,7 +2950,7 @@
     if (repeatOne) load(pos, true);
     else step(1, true);
   }}
-  onerror={recoverAudio}
+  onerror={() => recoverAudio()}
 ></audio>
 
 {#if showTags}
@@ -3301,6 +3365,7 @@
         {:else if page === "Audio Studio"}
           {#key revision}
             <AudioStudio
+              pause={pausePlayback}
               {song}
               {audio}
               {time}

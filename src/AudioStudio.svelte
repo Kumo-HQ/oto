@@ -13,6 +13,7 @@
     playing: boolean,
     seek: (t: number) => void,
     toggle: () => void,
+    pause: () => void,
     levels: Map<number, number>,
     lyrics: Line[],
     cover: string[],
@@ -80,12 +81,12 @@
   }
   function stop() {
     cancelAnimationFrame(frame);
-    if (previewing) audio.pause();
+    if (previewing) pause();
     previewing = false;
   }
   onDestroy(() => {
     cancelAnimationFrame(frame);
-    if (previewing && audio.src === previewSource) audio.pause();
+    if (previewing && audio.src === previewSource) pause();
   });
   function dragEdge(event: PointerEvent, which: string) {
     const node = event.currentTarget as HTMLElement;
@@ -171,7 +172,7 @@
     const length = end - start;
     const original = local || lyrics.map((l) => l.text).join("\n");
     stop();
-    audio.pause();
+    pause();
     busy = true;
     message = "";
     if (!restore) owner.save({ [key]: JSON.stringify({ original, duration }) });

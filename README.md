@@ -75,9 +75,9 @@ With Oto focused, use **Space** to play or pause and **Ctrl + ← / →** (**⌘
 
 Open **Settings → Audio cache** to see how much music is stored on this device. Adjust the slider from **Off** to **100 GB** (default **5 GB**). The library estimate uses track durations and source bitrates, assuming 192 kbps when unknown. Navidrome transcoding can change the actual size.
 
-Oto saves complete MP3 streams up to 64 MiB as you listen. It removes the least recently played files first. The limit covers all accounts on the device, with separate files for each server and user. **Clear cache** removes local audio copies without changing Navidrome or listening history. Setting the limit to **Off** also clears the cache.
+Oto downloads complete MP3s up to 64 MiB independently of the player. Playback uses a local copy when available. If the download takes over four seconds, the player can stream directly while the download finishes. After two seconds of playback, Oto prepares the next two predictable queue entries in order. Repeat-one and unpredictable reshuffles skip unnecessary downloads. Turning the cache off disables these downloads. It removes the least recently played files first. The limit covers all accounts on the device, with separate files for each server and user. **Clear cache** removes local audio copies without changing Navidrome or listening history. Setting the limit to **Off** also clears the cache.
 
-Cached songs can replay during a network interruption in an active session. Starting a new session still requires Navidrome. When a stream fails or stops buffering, Oto retries up to four times from the last playback position. Pause or switch songs to cancel.
+Cached songs can replay during a network interruption in an active session. Starting a new session still requires Navidrome. When a stream fails, stops buffering or pauses unexpectedly, Oto retries up to four times from the last playback position. Pause or switch songs to cancel. **Settings → Audio cache → Playback diagnostics** shows the last 30 events for the current session, including cache activity, stream failures and retries. No song titles, server addresses or credentials are recorded there.
 
 ### Library refresh
 

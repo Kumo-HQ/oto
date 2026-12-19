@@ -31,3 +31,20 @@ export function playbackProgress(
   const delta = current - previous;
   return delta < 0 || delta > 2 ? 0 : elapsed + delta;
 }
+
+export function upcomingAudio(
+  queue: Track[],
+  pos: number,
+  repeatOne: boolean,
+  wrap: boolean,
+) {
+  if (repeatOne || !queue[pos]) return [];
+  const ids = new Set<string>();
+  for (let offset = 1; offset <= 2; offset++) {
+    const track =
+      queue[pos + offset] ??
+      (wrap ? queue[(pos + offset) % queue.length] : undefined);
+    if (track && track.id !== queue[pos].id) ids.add(track.id);
+  }
+  return [...ids];
+}

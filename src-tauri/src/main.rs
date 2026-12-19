@@ -292,10 +292,11 @@ async fn media(
         .clone()
         .filter(|s| s.key == key)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let target = if kind == "audio" { audio_cache::Target::new(&state, &s, &id) } else { None };
-    if let Some(cache) = &target {
-        if let Some(response) = cache.read(&headers).await {
-            return Ok(response);
+    if kind == "audio" {
+        if let Some(cache) = audio_cache::Target::new(&state, &s, &id) {
+            if let Some(response) = cache.playback(audio_cache::stream(&s, &id), &headers).await {
+                return Ok(response);
+            }
         }
     }
     let mut req = match kind.as_str() {
@@ -308,8 +309,16 @@ async fn media(
     if let Some(range) = headers.get("range") {
         req = req.header("range", range)
     }
-    let res = req.send().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let res = req.send().await.map_err(|e| {
+        if kind == "audio" {
+            state.cache.lock().unwrap().record(audio_cache::network_error(e));
+        }
+        StatusCode::BAD_GATEWAY
+    })?;
     if !res.status().is_success() {
+        if kind == "audio" {
+            state.cache.lock().unwrap().record(format!("Direct stream · HTTP {}", res.status().as_u16()));
+        }
         return Err(StatusCode::BAD_GATEWAY);
     }
     let mut out = Response::builder()
@@ -327,10 +336,12 @@ async fn media(
             out = out.header(name, value)
         }
     }
-    let body = match target {
-        Some(cache) => cache.stream(res),
-        None => Body::from_stream(res.bytes_stream()),
-    };
+    use futures_util::TryStreamExt;
+    let body = Body::from_stream(res.bytes_stream().inspect_err(move |_| {
+        if kind == "audio" {
+            state.cache.lock().unwrap().record("Direct stream interrupted".into());
+        }
+    }));
     Ok(out.body(body).unwrap())
 }
 fn show(app: &tauri::AppHandle) {
@@ -488,6 +499,8 @@ fn main() {
             connect,
             refresh_library,
             audio_cache::audio_storage,
+            audio_cache::prefetch_audio,
+            audio_cache::playback_event,
             audio_cache::invalidate_audio,
             disconnect,
             lyrics,
