@@ -257,7 +257,7 @@
   import Disc from "./Disc.svelte";
   import Pager from "./Pager.svelte";
   import Artwork from "./Artwork.svelte";
-  import { albumCovers, artwork } from "./artwork";
+  import { albumCovers, artwork, coverIds } from "./artwork";
   import { parts, layouts, miniLayout } from "./mini";
   import WaveDesigner from "./WaveDesigner.svelte";
   import { wavePrefs } from "./wave";
@@ -1344,7 +1344,7 @@
       (t) =>
         profile?.docs["lyrics:rejected:" + t.id] === "true"
           ? ""
-          : profile?.docs["lyrics:" + t.id] || "",
+          : profile?.docs["lyrics:" + t.id] || profile?.docs["lyrics:remote:" + t.id] || "",
       furigana ? searchReadings : undefined,
     );
     if (req.action === "searchLibrary")
@@ -1544,44 +1544,116 @@
     queue = merged.queue;
     checkpoint();
   }
+  import { offlineMoods, queueExtras, serverLyrics } from "./queueExtras";
+  let queueSearch = false, queueAnalysis = false;
   let downloadingQueue = false,
     stoppingQueue = false,
     downloadReady = 0,
     downloadTotal = 0,
+    downloadPhase = "",
     downloadNote = "";
 
+  function addOfflineMoods(owner: Profile, tracks: Track[]) {
+    for (const track of tracks) {
+      const tags = offlineMoods(owner, track);
+      if (tags?.length) track.moods = tags;
+    }
+  }
+
   async function downloadQueue() {
-    if (downloadingQueue || offline || !media || !queue.length) return;
-    const base = media;
-    const ids = [...new Set(queue.map(track => track.id))];
+    if (downloadingQueue || offline || !media || !queue.length || !profile) return;
+    const base = media, owner = profile, albumArt = covers;
+    const tracks = new Map(queue.map(t => [t.id, t]));
+    const ids = [...tracks.keys()];
+    const active = () => !stoppingQueue && media === base && !offline && owner === profile;
     downloadingQueue = true;
     stoppingQueue = false;
+    downloadPhase = "Audio";
     downloadTotal = ids.length;
     downloadReady = 0;
     downloadNote = "";
-    let failed = 0;
+    let saved = 0, errors = 0, audioError = "";
     try {
       const { missing, generation } = await invoke<{ missing: string[]; generation: number }>(
         "queue_download", { media: base, ids, generation: null },
       );
-      downloadReady = ids.length - missing.length;
+      const pending = new Set(missing);
+      saved = downloadReady = ids.length - pending.size;
       for (const id of missing) {
-        if (stoppingQueue || media !== base || offline) break;
-        const ok = await invoke<boolean>("queue_download", { media: base, ids: [id], generation });
-        if (ok) downloadReady++;
-        else failed++;
+        if (!active()) break;
+        try {
+          const ok = await invoke<boolean>("queue_download", { media: base, ids: [id], generation });
+          if (ok) {
+            pending.delete(id);
+            saved++;
+          }
+          downloadReady++;
+        } catch (e) {
+          audioError = String(e);
+          break;
+        }
       }
-      downloadNote = stoppingQueue ? "Stopped" : failed ? failed + " failed. Retry to fill gaps." : "Ready offline";
+      downloadPhase = "Details";
+      downloadReady = 0;
+      downloadTotal = saved;
+      let target: Promise<string> | undefined;
+      async function bridgeTarget() {
+        const config = await invoke<{url:string;prefix:string} | null>("bridge_config", {config:null,forget:false});
+        if (!config) throw Error("Connect Oto Bridge first.");
+        return JSON.stringify([config.url, config.prefix]);
+      }
+      const fill = queueExtras(owner, {
+        active,
+        cover: id => invoke("queue_cover", {media:base, generation, id}),
+        lyrics: id => invoke("lyrics", {id}),
+        moods: lookupMoods,
+        reading: furigana && uploads.furigana ? async key => {
+          target ??= bridgeTarget();
+          return invoke("bridge_metadata", {target: await target, metadata:key});
+        } : undefined,
+        search: queueSearch ? async track => {
+          if (miss(track)) return "";
+          const match = firstTitleMatch(await automaticSearch(track, active));
+          return match?.syncedLyrics?.trim() || match?.plainLyrics || "";
+        } : undefined,
+        analyze: queueAnalysis && available ? async id => {
+          if (working || moods[id]?.analysis) return;
+          working = id;
+          try {
+            const analysis = await invoke<Analysis>("analyze_emotion", {id, guard, cachedOnly:true});
+            if (owner === profile && !moods[id]?.analysis) saveMood(id, {...moods[id], analysis});
+          } finally {
+            if (working === id) working = "";
+          }
+        } : undefined,
+      });
+      const absent = new Map<string,number>();
+      for (const [id,track] of tracks) {
+        if (!active()) break;
+        if (pending.has(id)) continue;
+        const result = await fill(track, coverIds(track, albumArt));
+        for (const name of result.absent) absent.set(name,(absent.get(name) || 0)+1);
+        errors += result.errors;
+        downloadReady++;
+      }
+      await owner.flush();
+      const gaps = Array.from(absent, ([key,n]) => key + " " + n).join(", ");
+      downloadNote = stoppingQueue ? "Stopped" : [
+        audioError || (pending.size ? pending.size + " audio failed" : "Ready offline"),
+        gaps && "Missing: " + gaps,
+        errors && errors + " lookup errors",
+      ].filter(Boolean).join(" · ");
     } catch (e) {
       downloadNote = String(e);
     } finally {
-      downloadNote = downloadReady + " / " + downloadTotal + " saved · " + downloadNote;
+      downloadNote = saved + " / " + ids.length + " saved · " + downloadNote;
       downloadingQueue = stoppingQueue = false;
     }
   }
 
+
   async function useCachedSongs() {
-    if (!media || busy || syncingLibrary || offline) return;
+    if (!media || busy || syncingLibrary || offline || downloadingQueue || !profile) return;
     busy = true;
     syncError = "";
     try {
@@ -1592,11 +1664,16 @@
       savedQueue = undefined;
       clearTimeout(moodTimer);
       prepared = undefined;
+      addOfflineMoods(profile, tracks);
       library = tracks;
       const ids = new Set(tracks.map(t => t.id));
       if (ids.has(song.id)) {
-        queue = queue.filter(t => ids.has(t.id));
-        original = original.filter(t => ids.has(t.id));
+        const byId = new Map(tracks.map(t => [t.id, t]));
+        const local = (t: Track) => byId.get(t.id) || t;
+        queue = queue.filter(t => ids.has(t.id)).map(local);
+        original = original.filter(t => ids.has(t.id)).map(local);
+        song = local(song);
+        if (!source && !rejected) loadLyrics(revision);
         pos = queue.findIndex(t => t.id === song.id);
         queuePage = Math.floor(pos / queueSize) + 1;
         checkpoint();
@@ -1691,6 +1768,8 @@
     automatic = next.read("autoLyrics") === true;
     prepareLyrics = next.read("prepareLyrics") === true;
     prepareMood = next.read("prepareMood") === true;
+    queueSearch = next.read("offline:search") === true;
+    queueAnalysis = next.read("offline:analysis") === true;
     prepared = undefined;
     prefs = preferences(next.read("playback") || {});
     tags = next.read("tags") || {};
@@ -2376,18 +2455,8 @@
             sync = { state: "No lyrics" };
             return;
           }
-          const set = result.find((x) => x.synced) || result[0];
-          source = (set.line || [])
-            .map(
-              (l: any) =>
-                (l.start != null
-                  ? "[" +
-                    stamp(Math.max(0, (l.start + (set.offset || 0)) / 1000)) +
-                    "]"
-                  : "") + l.value,
-            )
-            .join("\n");
-          profile?.save({ ["lyrics:remote:" + song.id]: source });
+          source = serverLyrics(result);
+          if (source.trim()) profile?.save({ ["lyrics:remote:" + song.id]: source });
           sync = confirmed(result, parseLyrics(source))
             ? { state: "Verified in Navidrome" }
             : { state: source.trim() ? "On Navidrome" : "No lyrics" };
@@ -2465,6 +2534,7 @@
       media = data.media;
       syncMinutes = refreshMinutes(next.read("libraryInterval"));
       rememberDates(next, data.songs);
+      if (offline) addOfflineMoods(next, data.songs);
       library = original = queue = data.songs;
       useProfile(next);
       lastSync = offline ? undefined : new Date();
@@ -3288,7 +3358,7 @@
                 <div class="queueDownload">
                   {#if downloadingQueue}
                     <progress aria-label="Queue download" max={downloadTotal} value={downloadReady}></progress>
-                    <small>{downloadReady} / {downloadTotal}</small>
+                    <small>{downloadPhase} {downloadReady} / {downloadTotal}</small>
                     <button disabled={stoppingQueue} onclick={() => (stoppingQueue = true)}>
                       {stoppingQueue ? "Stopping…" : "Stop"}
                     </button>
@@ -3747,6 +3817,29 @@
               {/if}
               {#if !offline}
                 <AudioCache {library} locked={downloadingQueue} />
+                {#if profile && media}
+                  <div class="appearance">
+                    <h2><Icon name="download" size={19} /> Queue downloads</h2>
+                    <p class="hint">Download queue saves artwork, Navidrome lyrics and emotion tags. Run it again to fill gaps without downloading saved audio. Enable Furigana and its Bridge sync to include available readings.</p>
+                    <label>
+                      <input type="checkbox" disabled={downloadingQueue} checked={queueSearch}
+                        onchange={e => {
+                          queueSearch = e.currentTarget.checked;
+                          profile?.save({"offline:search":JSON.stringify(queueSearch)});
+                        }} />
+                      Search online for missing lyrics
+                    </label>
+                    <label>
+                      <input type="checkbox" disabled={downloadingQueue || !available} checked={queueAnalysis && available}
+                        onchange={e => {
+                          queueAnalysis = e.currentTarget.checked;
+                          profile?.save({"offline:analysis":JSON.stringify(queueAnalysis)});
+                        }} />
+                      Analyze missing emotions from saved audio
+                    </label>
+                    <p class="hint">{available ? "Local analysis uses CPU and can take time for large queues." : "Install the emotion analyzer to enable local analysis."} Queue downloads do not publish changes to the server.</p>
+                  </div>
+                {/if}
               {/if}
               <div
                 role="group"

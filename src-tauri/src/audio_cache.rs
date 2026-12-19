@@ -13,9 +13,9 @@ pub struct Cache {
     pinned: std::collections::HashMap<PathBuf, u64>,
     jobs: std::collections::HashMap<(u64, PathBuf), tokio::sync::watch::Receiver<bool>>,
     events: std::collections::VecDeque<Value>,
-    dir: PathBuf,
-    limit: u64,
-    generation: u64,
+    pub(super) dir: PathBuf,
+    pub(super) limit: u64,
+    pub(super) generation: u64,
 }
 impl Cache {
     pub fn open(dir: PathBuf) -> Self {
@@ -119,6 +119,10 @@ impl Cache {
                 let _ = fs::remove_file(path.with_extension("keep"));
             }
             self.pinned.clear();
+            let covers = self.dir.join("covers");
+            if covers.is_dir() {
+                fs::remove_dir_all(covers)?;
+            }
         }
         let budget = if clear { 0 } else { self.limit };
         let (bytes, count) = self.prune(budget)?;
@@ -216,6 +220,15 @@ impl Target {
             path: cache.dir.join(key(s, id)),
             generation: cache.generation,
         })
+    }
+    pub async fn recording(self) -> Result<Vec<u8>, String> {
+        tokio::task::spawn_blocking(move || {
+            let data = fs::read(self.path).map_err(|_| "Cached audio unavailable")?;
+            if !valid_mp3(&data) {
+                return Err("Invalid cached recording".into());
+            }
+            Ok(data)
+        }).await.map_err(|_| "Cache worker stopped")?
     }
     pub async fn read(&self, headers: &HeaderMap) -> Option<Response> {
         let mut request = Request::new(Body::empty());
@@ -513,6 +526,9 @@ mod tests {
             assert_eq!(songs.len(), 1);
             let session = Arc::new(session);
             *state.current.lock().unwrap() = Some(session.clone());
+            let local = Target::new(&state, &session, "one").unwrap();
+            assert_eq!(local.recording().await.unwrap(), data);
+            assert!(Target::new(&state, &session, "two").unwrap().recording().await.is_err());
             let play = |id: &str| media(State(state.clone()), Path(("local".into(), "audio".into(), id.into())), HeaderMap::new());
             assert_eq!(play("one").await.unwrap().status(), StatusCode::OK);
             assert_eq!(play("two").await.unwrap_err(), StatusCode::NOT_FOUND);

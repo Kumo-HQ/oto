@@ -83,7 +83,11 @@ Save your login and play music with the audio cache on. If Navidrome is unreacha
 
 Choose **Now Playing → Download queue** to save every track across all queue pages. Oto protects existing copies and downloads missing songs one at a time. Stop finishes the current transfer. Click Download queue again to pick up missing songs. If the queue exceeds your limit, raise it in **Settings → Audio cache** and retry.
 
-Offline playback uses complete cached MP3s on this device. Queue downloads are protected from automatic eviction. Other cached tracks can be evicted as the cache fills. Clearing it removes offline audio. Local lyrics and previously saved tags work without a connection. Artwork and uncached lyrics may be unavailable. An invalid login does not trigger automatic fallback.
+The **Details** pass saves artwork once per cover ID, existing Navidrome lyrics and available emotion tags for saved songs. Enable Furigana and its Bridge sync to fetch available readings. Repeat **Download queue** to retry missing details. Existing audio for the same account and track version is reused. Oto preserves edited lyrics, rejected versions and manual tags.
+
+**Settings → Queue downloads** offers two optional steps, both off by default. Search online for missing lyrics using the normal provider limits, or run the installed emotion analyzer on saved MP3s. The queue job does not upload changes. Stop takes effect between requests. Clearing the audio cache also removes downloaded artwork. Lyrics, readings and tags stay in your local profile.
+
+Offline playback uses complete cached MP3s on this device. Queue downloads are protected from automatic eviction. Other cached tracks can be evicted as the cache fills. Clearing it removes offline audio. Local lyrics and previously saved tags work without a connection. Missing artwork and lyrics remain unavailable until downloaded. An invalid login does not trigger automatic fallback.
 
 ### Stream recovery
 

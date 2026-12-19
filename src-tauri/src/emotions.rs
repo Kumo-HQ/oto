@@ -83,6 +83,7 @@ pub async fn analyze_emotion(
     state: tauri::State<'_, Server>,
     id: String,
     guard: bool,
+    cached_only: Option<bool>,
 ) -> Result<Value, String> {
     static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let slot = SLOT.try_acquire().map_err(|_| "Analyzer busy")?;
@@ -100,30 +101,36 @@ pub async fn analyze_emotion(
     {
         return Err("System busy".into());
     }
-    let mut response = session
-        .request("download")
-        .query(&[("id", id)])
-        .timeout(Duration::from_secs(90))
-        .send()
-        .await
-        .map_err(|_| "Cannot download recording.")?;
-    if !response.status().is_success() {
-        return Err("Navidrome blocked the original recording.".into());
-    }
-    let mut data = Vec::new();
-    while let Some(bytes) = response
-        .chunk()
-        .await
-        .map_err(|_| "Recording download interrupted.")?
-    {
-        if data.len() + bytes.len() > 128 * 1024 * 1024 {
-            return Err("Recording exceeds 128 MiB.".into());
+    let data = if cached_only.unwrap_or(false) {
+        super::audio_cache::Target::new(&state, &session, &id)
+            .ok_or("Enable audio caching first")?.recording().await?
+    } else {
+        let mut response = session
+            .request("download")
+            .query(&[("id", id)])
+            .timeout(Duration::from_secs(90))
+            .send()
+            .await
+            .map_err(|_| "Cannot download recording.")?;
+        if !response.status().is_success() {
+            return Err("Navidrome blocked the original recording.".into());
         }
-        data.extend_from_slice(&bytes);
-    }
-    if data.len() < 1024 {
-        return Err("No audio returned by Navidrome.".into());
-    }
+        let mut data = Vec::new();
+        while let Some(bytes) = response
+            .chunk()
+            .await
+            .map_err(|_| "Recording download interrupted.")?
+        {
+            if data.len() + bytes.len() > 128 * 1024 * 1024 {
+                return Err("Recording exceeds 128 MiB.".into());
+            }
+            data.extend_from_slice(&bytes);
+        }
+        if data.len() < 1024 {
+            return Err("No audio returned by Navidrome.".into());
+        }
+        data
+    };
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let mut child = quiet(&mut Command::new(dir.join(PYTHON)))

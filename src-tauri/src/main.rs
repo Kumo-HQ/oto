@@ -2,6 +2,7 @@
 mod audio_name;
 mod media_keys;
 mod audio_cache;
+mod offline_art;
 mod bridge;
 mod controller;
 mod desktop;
@@ -327,6 +328,11 @@ async fn media(
         .clone()
         .filter(|s| s.key == key)
         .ok_or(StatusCode::NOT_FOUND)?;
+    if matches!(kind.as_str(), "thumb" | "cover") {
+        if let Some(response) = offline_art::read(&state, &s, &id).await {
+            return Ok(response);
+        }
+    }
     if s.offline.load(std::sync::atomic::Ordering::Acquire) {
         if kind == "audio" {
             if let Some(cache) = audio_cache::Target::new(&state, &s, &id) {
@@ -547,6 +553,7 @@ fn main() {
             audio_cache::audio_storage,
             audio_cache::prefetch_audio,
             audio_cache::queue_download,
+            offline_art::queue_cover,
             audio_cache::playback_event,
             audio_cache::invalidate_audio,
             disconnect,

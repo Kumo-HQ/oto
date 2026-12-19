@@ -52,6 +52,7 @@ export class Profile {
           "prepareMood",
           "uploadOptions",
         ].includes(name) ||
+        name.startsWith("offline:") ||
         name.startsWith("jp:") ||
         name.startsWith("emotion:") ||
         name.startsWith("lyrics:")

@@ -18,6 +18,15 @@ export function albumCovers(library: Track[]) {
   return covers;
 }
 
+export function coverIds(track: Track, covers: Map<string, string[]>) {
+  const ids = new Set(
+    [track.cover, ...(covers.get(albumKey(track)) || []), track.albumId].filter(
+      (id): id is string => !!id,
+    ),
+  );
+  return [...ids];
+}
+
 export function artwork(
   media: string,
   track: Track,
@@ -25,11 +34,7 @@ export function artwork(
   small = false,
 ) {
   if (!media) return ["/night.png"];
-  const ids = new Set(
-    [track.cover, ...(covers.get(albumKey(track)) || []), track.albumId].filter(
-      (id): id is string => !!id,
-    ),
-  );
+  const ids = coverIds(track, covers);
   const urls = Array.from(
     ids,
     (id) => media + (small ? "/thumb/" : "/cover/") + encodeURIComponent(id),
