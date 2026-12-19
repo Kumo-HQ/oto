@@ -44,13 +44,41 @@ impl Cache {
         self.events.truncate(29);
         self.events.push_front(json!({"at":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis(),"message":message}));
     }
-    fn pin(&mut self, path: &PathBuf) -> io::Result<()> {
+    pub(super) fn protected(&self, name: &str) -> bool {
+        let path = self.dir.join(name);
+        self.pinned.contains_key(&path) && path.is_file()
+    }
+    pub(super) fn retire(&mut self, name: &str) -> io::Result<u64> {
+        let path = self.dir.join(name);
+        if self.jobs.keys().any(|(_, file)| file == &path) {
+            return Err(io::Error::other("Download in progress"));
+        }
+        let size = match fs::metadata(&path) {
+            Ok(info) => { fs::remove_file(&path)?; info.len() }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(e),
+        };
+        self.pinned.remove(&path);
+        let _ = fs::remove_file(path.with_extension("keep"));
+        Ok(size)
+    }
+    pub(super) fn pin(&mut self, path: &PathBuf) -> io::Result<()> {
         if !self.pinned.contains_key(path) {
             let size = path.metadata()?.len();
             fs::write(path.with_extension("keep"), [])?;
             self.pinned.insert(path.clone(), size);
         }
         Ok(())
+    }
+    fn prepare_download(&mut self, path: &PathBuf, pinned_only: bool) -> io::Result<bool> {
+        if !path.is_file() {
+            return Ok(false);
+        }
+        if pinned_only {
+            return Ok(self.pinned.contains_key(path));
+        }
+        self.pin(path)?;
+        Ok(true)
     }
     fn pinned_bytes(&self) -> u64 {
         self.pinned.values().sum()
@@ -173,9 +201,13 @@ pub fn retain_available(state: &Server, s: &Session, songs: &mut Vec<Value>) {
 
 fn key(s: &Session, id: &str) -> String {
     let versions = s.versions.lock().unwrap();
+    version_key(s, id, versions.get(id))
+}
+
+pub(super) fn version_key(s: &Session, id: &str, version: Option<&String>) -> String {
     format!(
         "{}.mp3",
-        Sha256::digest(json!([s.login.url, s.login.user, id, versions.get(id), "mp3"]).to_string())
+        Sha256::digest(json!([s.login.url, s.login.user, id, version, "mp3"]).to_string())
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
@@ -400,6 +432,7 @@ pub async fn queue_download(
     media: String,
     ids: Vec<String>,
     generation: Option<u64>,
+    pinned_only: Option<bool>,
 ) -> Result<Value, String> {
     let s = state.current.lock().unwrap().clone().ok_or("Sign in first.")?;
     if media != format!("http://127.0.0.1:{}/{}", state.port, s.key)
@@ -417,9 +450,9 @@ pub async fn queue_download(
             let mut missing = Vec::new();
             for id in ids {
                 let path = cache.dir.join(key(&s, &id));
-                if path.is_file() {
-                    cache.pin(&path).map_err(|_| "Cannot protect downloads. Check disk permissions.")?;
-                } else {
+                let ready = cache.prepare_download(&path, pinned_only.unwrap_or(false))
+                    .map_err(|_| "Cannot protect downloads. Check disk permissions.")?;
+                if !ready {
                     missing.push(id);
                 }
             }
@@ -538,6 +571,19 @@ mod tests {
             assert!(songs.is_empty());
             fs::remove_dir_all(dir).unwrap();
         });
+    }
+
+    #[test]
+    fn details_only_does_not_protect_incidental_playback_cache() {
+        let (mut cache, data) = fixture();
+        let path = cache.dir.join("song.mp3");
+        assert!(!cache.prepare_download(&path, true).unwrap());
+        cache.save(path.clone(), 0, &data).unwrap();
+        assert!(!cache.prepare_download(&path, true).unwrap());
+        assert!(cache.pinned.is_empty());
+        assert!(cache.prepare_download(&path, false).unwrap());
+        assert!(cache.prepare_download(&path, true).unwrap());
+        fs::remove_dir_all(cache.dir).unwrap();
     }
 
     #[test]

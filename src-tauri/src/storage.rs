@@ -6,8 +6,9 @@ use tauri::Manager;
 #[derive(Default)]
 pub struct Store(Mutex<Option<Connection>>);
 
-fn setup(db: &Connection) -> rusqlite::Result<()> {
+pub(super) fn setup(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+    CREATE TABLE IF NOT EXISTS offline_state(profile TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS songs(profile TEXT, id TEXT, metadata TEXT NOT NULL, PRIMARY KEY(profile,id));
     CREATE TABLE IF NOT EXISTS documents(profile TEXT, name TEXT, body TEXT NOT NULL, PRIMARY KEY(profile,name));
     CREATE TABLE IF NOT EXISTS play_history(
@@ -17,7 +18,7 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
     CREATE INDEX IF NOT EXISTS history_by_song ON play_history(profile,song,started);")
 }
 
-fn access<T>(
+pub(super) fn access<T>(
     app: &tauri::AppHandle,
     task: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
 ) -> Result<T, String> {
@@ -37,7 +38,7 @@ fn access<T>(
     task(guard.as_mut().unwrap()).map_err(|_| "Could not update local database".into())
 }
 
-pub fn local_songs(app: &tauri::AppHandle, profile: &str) -> Result<Vec<Value>, String> {
+pub fn local_songs(app: &tauri::AppHandle, profile: &str, s:&super::Session, state:&super::Server) -> Result<Vec<Value>, String> {
     access(app, |db| {
         let mut stmt = db.prepare("SELECT metadata FROM songs WHERE profile=?1 ORDER BY rowid")?;
         let rows = stmt.query_map([profile], |row| row.get::<_, String>(0))?;
@@ -49,13 +50,15 @@ pub fn local_songs(app: &tauri::AppHandle, profile: &str) -> Result<Vec<Value>, 
                 }
             }
         }
+        super::offline_sync::fallback(db,profile,s,&state.cache.lock().unwrap(),&mut songs)?;
         Ok(songs)
     })
 }
 
-pub fn cache(app: &tauri::AppHandle, profile: &str, songs: &[Value]) -> Result<(), String> {
+pub fn cache(app: &tauri::AppHandle, profile: &str, songs: &[Value],s:&super::Session,state:&super::Server,active:Option<&str>) -> Result<(), String> {
     access(app, |db| {
         let tx = db.transaction()?;
+        super::offline_sync::scan(&tx,profile,s,&mut state.cache.lock().unwrap(),songs,active)?;
         {
             let mut stmt=tx.prepare("INSERT INTO songs VALUES(?1,?2,?3) ON CONFLICT(profile,id) DO UPDATE SET metadata=excluded.metadata WHERE metadata!=excluded.metadata")?;
             for song in songs {

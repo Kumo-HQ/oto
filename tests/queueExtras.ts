@@ -118,3 +118,30 @@ test("optional fallback runs only on confirmed gaps and caches results", async (
   assert.equal(owner.docs["lyrics:remote:a"], "local lyrics");
   assert.equal(serverLyrics([]), "");
 });
+
+test("metadata refresh updates server copies while preserving edits", async () => {
+  const owner = fixture();
+  owner.save({
+    "lyrics:remote:a": "old",
+    "lyrics:b": "manual",
+    "emotion:a": '{"added":["love"]}',
+  });
+  const fill = queueExtras(owner, {
+    active: () => true,
+    cover: async (_, refresh) => {
+      assert.equal(refresh, true);
+      return true;
+    },
+    lyrics: async (id) => {
+      assert.equal(id, "a");
+      return [{ line: [{ value: "updated" }] }];
+    },
+    moods: async () => ["oto-emotion:happy"],
+  });
+  await fill(track, ["album"], true);
+  await fill({ ...track, id: "b" }, ["album"], true);
+  assert.equal(owner.docs["lyrics:remote:a"], "updated");
+  assert.equal(owner.docs["lyrics:b"], "manual");
+  assert.deepEqual(owner.read("emotion:a").added, ["love"]);
+  assert.deepEqual(offlineMoods(owner, track), ["oto-emotion:happy"]);
+});

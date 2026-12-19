@@ -49,6 +49,7 @@ pub async fn queue_cover(
     media: String,
     id: String,
     generation: u64,
+    refresh: Option<bool>,
 ) -> Result<bool, String> {
     let s = state.current.lock().unwrap().clone().ok_or("Signed out")?;
     if media != format!("http://127.0.0.1:{}/{}", state.port, s.key)
@@ -56,12 +57,18 @@ pub async fn queue_cover(
     {
         return Err("Session changed".into());
     }
-    save(&state, &s, &id, generation).await
+    save(&state, &s, &id, generation, refresh.unwrap_or(false)).await
 }
 
-async fn save(state: &Server, s: &Session, id: &str, generation: u64) -> Result<bool, String> {
+async fn save(
+    state: &Server,
+    s: &Session,
+    id: &str,
+    generation: u64,
+    refresh: bool,
+) -> Result<bool, String> {
     let file = path(state, s, id);
-    if file.is_file() {
+    if !refresh && file.is_file() {
         return Ok(true);
     }
     let mut res = s
@@ -148,10 +155,10 @@ mod tests {
                 );
                 let task =
                     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-                assert!(save(&state, &session, "album", 0).await.unwrap());
+                assert!(save(&state, &session, "album", 0, false).await.unwrap());
                 task.abort();
                 let _ = task.await;
-                assert!(save(&state, &session, "album", 0).await.unwrap());
+                assert!(save(&state, &session, "album", 0, false).await.unwrap());
                 session.offline.store(true, Ordering::Release);
                 for kind in ["cover", "thumb"] {
                     let response = media(

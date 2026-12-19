@@ -28,7 +28,7 @@ export function serverLyrics(sets?: SetLines[] | null) {
 
 type Sources = {
   active: () => boolean;
-  cover: (id: string) => Promise<boolean>;
+  cover: (id: string, refresh: boolean) => Promise<boolean>;
   lyrics: (id: string) => Promise<SetLines[] | null>;
   moods: (track: Track) => Promise<string[]>;
   search?: (track: Track) => Promise<string>;
@@ -45,7 +45,8 @@ export function offlineMoods(owner: Profile, track: Track) {
 export function queueExtras(owner: Profile, sources: Sources) {
   const covers = new Map<string, boolean>();
   const { active } = sources;
-  return async (track: Track, ids: string[]) => {
+  const refreshed = new Set<string>();
+  return async (track: Track, ids: string[], refresh = false) => {
     const { id } = track;
     const absent: string[] = [];
     let errors = 0;
@@ -61,8 +62,13 @@ export function queueExtras(owner: Profile, sources: Sources) {
     let art = false;
     for (const cover of ids) {
       if (!active()) break;
-      if (!covers.has(cover))
-        covers.set(cover, !!(await attempt(() => sources.cover(cover))));
+      if (!covers.has(cover) || (refresh && !refreshed.has(cover))) {
+        covers.set(
+          cover,
+          !!(await attempt(() => sources.cover(cover, refresh))),
+        );
+        if (refresh) refreshed.add(cover);
+      }
       if (covers.get(cover)) {
         art = true;
         break;
@@ -75,12 +81,17 @@ export function queueExtras(owner: Profile, sources: Sources) {
       owner.docs["lyrics:" + id] || owner.docs["lyrics:remote:" + id];
     if (!rejected() && active()) {
       let text = saved();
-      if (!text) {
+      if (!text || (refresh && !owner.docs["lyrics:" + id])) {
         const sets = await attempt(() => sources.lyrics(id));
         text = serverLyrics(sets);
         if (!text.trim() && sets !== undefined && sources.search)
           text = (await attempt(() => sources.search!(track))) || "";
-        if (text.trim() && active() && !rejected() && !saved())
+        if (
+          text.trim() &&
+          active() &&
+          !rejected() &&
+          (!saved() || (refresh && !owner.docs["lyrics:" + id]))
+        )
           owner.save({ ["lyrics:remote:" + id]: text });
       }
       text = saved();
@@ -125,13 +136,12 @@ export function queueExtras(owner: Profile, sources: Sources) {
     };
     if (
       active() &&
-      !hasServerEmotions(offlineMoods(owner, track)) &&
-      !local()
+      (refresh || (!hasServerEmotions(offlineMoods(owner, track)) && !local()))
     ) {
       const tags = await attempt(() => sources.moods(track));
-      if (active() && hasServerEmotions(tags))
+      if (active() && (hasServerEmotions(tags) || (refresh && tags)))
         owner.save({ ["offline:moods:" + id]: JSON.stringify(tags) });
-      else if (tags && sources.analyze && !local())
+      if (!hasServerEmotions(tags) && tags && sources.analyze && !local())
         await attempt(() => sources.analyze!(id));
       if (!hasServerEmotions(tags) && !local()) absent.push("tags");
     }

@@ -85,6 +85,20 @@ Choose **Now Playing → Download queue** to save every track across all queue p
 
 The **Details** pass saves artwork once per cover ID, existing Navidrome lyrics and available emotion tags for saved songs. Enable Furigana and its Bridge sync to fetch available readings. Repeat **Download queue** to retry missing details. Existing audio for the same account and track version is reused. Oto preserves edited lyrics, rejected versions and manual tags.
 
+**Settings → Offline downloads** stores the following preferences per account. Full-library downloads, missing details, idle-only scheduling and deletion are off by default.
+
+- **Automatically download new songs** saves missing audio from the entire library when enabled, at online startup and after each successful refresh. The existing audio cache limit applies. This can download your entire collection on first use.
+- **Automatically download missing details** checks protected songs only, even if automatic audio downloads are disabled. Unavailable details are retried after a day, or an hour for request errors. Download queue bypasses that delay.
+- **Download only when idle** waits for five minutes without system input. Automatic downloads pause between tracks when you return. Manual queue downloads start immediately.
+
+- **Automatically update modified songs** (on by default) replaces protected downloads when Navidrome reports a change to size, duration, creation time or modification time. A title or tag change alone reuses the audio. A file rewrite that also changes these fields can trigger a download. The old file stays available offline until a new copy is saved and protected. Allow space for both versions during the swap.
+- **Automatically refresh changed metadata** (on by default) refreshes artwork, server lyrics and moods for downloaded tracks when their library record changes. Unreported changes, such as replacing a sidecar without changing the library record, may be missed. Edited lyrics and manual tag overrides are preserved.
+- **Remove songs deleted from Navidrome** starts a seven-day grace period on the first successful sync that misses a song. A later successful sync must confirm the absence before Oto removes the local audio and catalog entry. Returning tracks and disabling cleanup cancel the countdown. Oto leaves listening history and personal edits intact. This setting never deletes files from Navidrome.
+
+**Sync status** shows the last successful scan, protected downloads, pending updates, grace period count, cumulative removals and audio space reclaimed for the account.
+
+The app must be running. Use **Settings → Connection → Refresh library** to choose the interval (30 minutes by default). Automatic downloads leave playback and the queue alone. Stopping a run keeps completed downloads. Turn off the switches to prevent future runs.
+
 **Settings → Queue downloads** offers two optional steps, both off by default. Search online for missing lyrics using the normal provider limits, or run the installed emotion analyzer on saved MP3s. The queue job does not upload changes. Stop takes effect between requests. Clearing the audio cache also removes downloaded artwork. Lyrics, readings and tags stay in your local profile.
 
 Offline playback uses complete cached MP3s on this device. Queue downloads are protected from automatic eviction. Other cached tracks can be evicted as the cache fills. Clearing it removes offline audio. Local lyrics and previously saved tags work without a connection. Missing artwork and lyrics remain unavailable until downloaded. An invalid login does not trigger automatic fallback.

@@ -1107,3 +1107,8 @@ select option { background: #291c29; color: #fff0de }
 .libraryRefresh { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-top:18px; }
 .libraryRefresh label { display:grid; gap:7px; flex:1; min-width:165px; }
 .libraryRefresh button { display:flex; align-items:center; justify-content:center; gap:9px; min-height:42px; color:var(--gold); }
+
+.offlineReport {border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
+.offlineReport dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:12px 0}
+.offlineReport dt {font-size:13px;color:#c1a3b1}
+.offlineReport dd {margin:4px 0 0;color:var(--gold);font-weight:600;font-variant-numeric:tabular-nums}

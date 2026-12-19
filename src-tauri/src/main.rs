@@ -2,7 +2,9 @@
 mod audio_name;
 mod media_keys;
 mod audio_cache;
+mod download_idle;
 mod offline_art;
+mod offline_sync;
 mod bridge;
 mod controller;
 mod desktop;
@@ -59,6 +61,8 @@ fn forget(app: &tauri::AppHandle) -> Result<(), String> {
 }
 #[derive(Clone, Default)]
 struct Server {
+    // Keep range requests on the open file across a catalog version change.
+    playback_file: Arc<Mutex<Option<(String, String, audio_cache::Target)>>>,
     cache: Arc<Mutex<audio_cache::Cache>>,
     current: Arc<Mutex<Option<Arc<Session>>>>,
     port: u16,
@@ -161,13 +165,13 @@ async fn library_songs(s: &Session) -> Result<Vec<Value>, String> {
 fn index_versions(s: &Session, songs: &[Value]) {
     *s.versions.lock().unwrap() = songs.iter().map(|song| (
         song["id"].as_str().unwrap().to_owned(),
-        json!([song["size"],song["duration"],song["created"],song["modified"]]).to_string()
+        offline_sync::version(song)
     )).collect();
 }
 
 fn local_tracks(app: &tauri::AppHandle, state: &Server, s: &Session) -> Result<Vec<Value>, String> {
     let profile = format!("{}:", json!([s.login.url, s.login.user]));
-    let mut songs = storage::local_songs(app, &profile)?;
+    let mut songs = storage::local_songs(app, &profile, s, state)?;
     index_versions(s, &songs);
     audio_cache::retain_available(state, s, &mut songs);
     if songs.is_empty() {
@@ -186,6 +190,7 @@ fn offline_library(app: tauri::AppHandle, state: tauri::State<Server>) -> Result
 // Refresh metadata without replacing the session used by active media streams.
 #[tauri::command]
 async fn refresh_library(
+    active: Option<String>,
     app: tauri::AppHandle,
     state: tauri::State<'_, Server>,
 ) -> Result<Value, String> {
@@ -196,7 +201,7 @@ async fn refresh_library(
     }
     session.offline.store(false, std::sync::atomic::Ordering::Release);
     let profile = format!("{}:", json!([session.login.url, session.login.user]));
-    let cache_failed = storage::cache(&app, &profile, &songs).is_err();
+    let cache_failed = storage::cache(&app, &profile, &songs, &session, &state, active.as_deref()).is_err();
     Ok(json!({"songs": songs, "cacheFailed": cache_failed}))
 }
 
@@ -294,7 +299,7 @@ async fn connect(
         }
     }
     let profile = format!("{}:", json!([s.login.url, s.login.user]));
-    let cache_failed = !offline && storage::cache(&app, &profile, &songs).is_err();
+    let cache_failed = !offline && storage::cache(&app, &profile, &songs, &s, &state, None).is_err();
     let result = json!({"offline":offline,"media":media,"songs":songs,"user":s.login.user,"url":s.login.url,"apiKey":s.login.api_key,"warning":warning,"cacheFailed":cache_failed});
     *state.current.lock().unwrap() = Some(Arc::new(s));
     Ok(result)
@@ -331,6 +336,22 @@ async fn media(
     if matches!(kind.as_str(), "thumb" | "cover") {
         if let Some(response) = offline_art::read(&state, &s, &id).await {
             return Ok(response);
+        }
+    }
+    if kind == "audio" {
+        let continuing = headers.get("range").and_then(|h| h.to_str().ok())
+            .is_some_and(|v| !v.starts_with("bytes=0-"));
+        let prior = {
+            let mut last = state.playback_file.lock().unwrap();
+            if continuing && last.as_ref().is_some_and(|(token,track,_)| token==&key && track==&id) {
+                last.as_ref().map(|(_,_,cache)| cache.clone())
+            } else {
+                *last = audio_cache::Target::new(&state,&s,&id).map(|target| (key.clone(),id.clone(),target));
+                None
+            }
+        };
+        if let Some(previous)=prior {
+            if let Some(response)=previous.read(&headers).await {return Ok(response);}
         }
     }
     if s.offline.load(std::sync::atomic::Ordering::Acquire) {
@@ -553,7 +574,9 @@ fn main() {
             audio_cache::audio_storage,
             audio_cache::prefetch_audio,
             audio_cache::queue_download,
+            download_idle::download_idle,
             offline_art::queue_cover,
+            offline_sync::offline_status,
             audio_cache::playback_event,
             audio_cache::invalidate_audio,
             disconnect,

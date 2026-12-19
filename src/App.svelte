@@ -1560,12 +1560,87 @@
     }
   }
 
-  async function downloadQueue() {
-    if (downloadingQueue || offline || !media || !queue.length || !profile) return;
+  type OfflineReport = {
+    deferred?: boolean; scanned: number; downloaded: number; updates: string[]; details: string[];
+    waiting: number; removed: number; reclaimed: number;
+  };
+  let syncReport: OfflineReport | undefined, statusIssue = "";
+  let updateSongs = true, updateDetails = true, removeDeleted = false;
+  async function checkOffline(completed: string[] = [], stamp = 0, reset = false) {
+    const base = media;
+    if (!base || !isTauri()) return;
+    try {
+      const data = await invoke<OfflineReport>("offline_status", {
+        media: base, active: song?.id || null, completed, stamp, reset,
+      });
+      if (base !== media) return;
+      syncReport = data;
+      statusIssue = "";
+    } catch (e) {
+      if (base === media) statusIssue = String(e);
+    }
+  }
+  function needsDownloads() {
+    return mirrorAudio || mirrorDetails ||
+      (updateSongs && !!syncReport?.updates.length) ||
+      (updateDetails && !!syncReport?.details.length);
+  }
+
+  let mirrorAudio = false, mirrorDetails = false, idleDownloads = false;
+  let autoDownloadTimer = 0, autoStatus = "", autoRunning = false;
+  function scheduleDownloads(delay = 2500) {
+    clearTimeout(autoDownloadTimer);
+    autoStatus = "";
+    if (!profile || offline || !media || !needsDownloads()) return;
+    autoStatus = idleDownloads ? "Waiting for five minutes of inactivity." : "Checking for missing downloads…";
+    autoDownloadTimer = window.setTimeout(async () => {
+      if (offline || !media || !profile || !needsDownloads()) return;
+      if (busy || updating || syncingLibrary || downloadingQueue) {
+        scheduleDownloads(15000);
+        return;
+      }
+      await downloadQueue(true);
+    }, delay);
+  }
+
+  function saveDownloads() {
+    profile?.save({"offline:automatic": JSON.stringify({mirrorAudio, mirrorDetails, idleDownloads, updateSongs, updateDetails, removeDeleted})});
+    if (autoRunning) stoppingQueue = true;
+    scheduleDownloads();
+  }
+
+  async function downloadQueue(background = false) {
+    if (downloadingQueue || offline || !media || !profile) return;
     const base = media, owner = profile, albumArt = covers;
-    const tracks = new Map(queue.map(t => [t.id, t]));
+    const updates = new Set(syncReport?.updates);
+    const changed = new Set(syncReport?.details);
+    const stamp = syncReport?.scanned || 0;
+    const completed: string[] = [];
+    const allowAudio = (id: string) => !background || (updates.has(id) ? updateSongs : mirrorAudio);
+    const allowDetails = (id: string) => !background || mirrorDetails || (updateDetails && changed.has(id));
+    const pool = background ? library.filter(t => allowAudio(t.id) || allowDetails(t.id)) : queue;
+    const tracks = new Map(pool.map(t => [t.id, t]));
+    if (!tracks.size) return;
     const ids = [...tracks.keys()];
+    const audioEnabled = ids.some(allowAudio);
+    const detailsEnabled = ids.some(allowDetails);
     const active = () => !stoppingQueue && media === base && !offline && owner === profile;
+    let idlePaused = false, nextIdleCheck = 0;
+    async function ready() {
+      if (!active()) return false;
+      if (background && idleDownloads && Date.now() >= nextIdleCheck) {
+        const idle = await invoke<boolean>("download_idle");
+        if (!active()) return false;
+        if (!idle) {
+          idlePaused = true;
+          return false;
+        }
+        nextIdleCheck = Date.now() + 3000;
+      }
+      return active();
+    }
+    autoRunning = background;
+    if (background) autoStatus = "";
     downloadingQueue = true;
     stoppingQueue = false;
     downloadPhase = "Audio";
@@ -1574,13 +1649,19 @@
     downloadNote = "";
     let saved = 0, errors = 0, audioError = "";
     try {
-      const { missing, generation } = await invoke<{ missing: string[]; generation: number }>(
-        "queue_download", { media: base, ids, generation: null },
-      );
-      const pending = new Set(missing);
+      if (!(await ready())) return;
+      const prepare = (batch: string[], pinnedOnly: boolean) =>
+        invoke<{ missing: string[]; generation: number }>("queue_download",
+          { media: base, ids: batch, generation: null, pinnedOnly });
+      const audioIds = ids.filter(allowAudio);
+      const detailsOnly = ids.filter(id => !allowAudio(id));
+      const { missing, generation } = await prepare(audioEnabled ? audioIds : detailsOnly, !audioEnabled);
+      const absentAudio = audioEnabled && detailsOnly.length ? (await prepare(detailsOnly, true)).missing : [];
+      const missingSet = new Set(missing);
+      const pending = new Set([...missingSet, ...absentAudio]);
       saved = downloadReady = ids.length - pending.size;
-      for (const id of missing) {
-        if (!active()) break;
+      if (audioEnabled) for (const id of missing) {
+        if (!(await ready())) break;
         try {
           const ok = await invoke<boolean>("queue_download", { media: base, ids: [id], generation });
           if (ok) {
@@ -1593,9 +1674,16 @@
           break;
         }
       }
+      const failures = audioIds.filter(id => pending.has(id)).length;
+      const audioSummary = audioError || (failures ? failures + " audio failed" : "Ready offline");
+      if (!detailsEnabled || idlePaused || !active() || !saved) {
+        downloadNote = stoppingQueue ? "Stopped" : !audioEnabled && !saved ? "No saved songs yet." : audioSummary;
+        return;
+      }
       downloadPhase = "Details";
       downloadReady = 0;
-      downloadTotal = saved;
+      downloadTotal = ids.filter(id => allowDetails(id) && !pending.has(id)).length;
+
       let target: Promise<string> | undefined;
       async function bridgeTarget() {
         const config = await invoke<{url:string;prefix:string} | null>("bridge_config", {config:null,forget:false});
@@ -1604,7 +1692,7 @@
       }
       const fill = queueExtras(owner, {
         active,
-        cover: id => invoke("queue_cover", {media:base, generation, id}),
+        cover: (id,refresh) => invoke("queue_cover", {media:base, generation, id,refresh}),
         lyrics: id => invoke("lyrics", {id}),
         moods: lookupMoods,
         reading: furigana && uploads.furigana ? async key => {
@@ -1628,26 +1716,52 @@
         } : undefined,
       });
       const absent = new Map<string,number>();
+      const options = JSON.stringify([queueSearch, queueAnalysis && available, furigana, uploads.furigana]);
       for (const [id,track] of tracks) {
-        if (!active()) break;
-        if (pending.has(id)) continue;
-        const result = await fill(track, coverIds(track, albumArt));
+        if (pending.has(id) || !allowDetails(id)) continue;
+        const refresh = changed.has(id) && (!background || updateDetails);
+        if (!(await ready())) break;
+        const key = "offline:retry:" + id;
+        const retry = owner.read(key);
+        if (background && !refresh && retry?.options === options && retry.after > Date.now() && !missingSet.has(id)) {
+          for (const name of retry.gaps || []) absent.set(name, (absent.get(name) || 0) + 1);
+          downloadReady++;
+          continue;
+        }
+        const result = await fill(track, coverIds(track, albumArt), refresh);
+        if (refresh && active() && !result.errors) completed.push(id);
         for (const name of result.absent) absent.set(name,(absent.get(name) || 0)+1);
+        if (active() && (result.absent.length || retry)) {
+          // Do not repeat unsuccessful provider lookups on every library refresh.
+          owner.save({[key]: JSON.stringify(result.absent.length ? {
+            options, gaps: result.absent, after: Date.now() + (result.errors ? 3600000 : 86400000),
+          } : null)});
+        }
         errors += result.errors;
         downloadReady++;
       }
       await owner.flush();
       const gaps = Array.from(absent, ([key,n]) => key + " " + n).join(", ");
       downloadNote = stoppingQueue ? "Stopped" : [
-        audioError || (pending.size ? pending.size + " audio failed" : "Ready offline"),
+        audioSummary,
         gaps && "Missing: " + gaps,
         errors && errors + " lookup errors",
       ].filter(Boolean).join(" · ");
     } catch (e) {
       downloadNote = String(e);
     } finally {
-      downloadNote = saved + " / " + ids.length + " saved · " + downloadNote;
-      downloadingQueue = stoppingQueue = false;
+      if (owner === profile && media === base && (!idlePaused || completed.length)) {
+        await owner.flush();
+        await checkOffline(completed,stamp);
+      }
+      const count = audioEnabled ? saved + " / " + ids.length : String(saved);
+      downloadNote = count + " saved · " + downloadNote;
+      downloadingQueue = stoppingQueue = autoRunning = false;
+      if (background) {
+        if (idlePaused) scheduleDownloads(30000);
+        else if (!autoStatus) autoStatus = downloadNote;
+        downloadNote = "";
+      }
     }
   }
 
@@ -1660,6 +1774,7 @@
       const tracks = await invoke<Track[]>("offline_library");
       checkpoint();
       offline = true;
+      scheduleDownloads();
       scheduleSync();
       savedQueue = undefined;
       clearTimeout(moodTimer);
@@ -1705,8 +1820,9 @@
     syncError = "";
     clearTimeout(syncTimer);
     try {
+      await owner.flush();
       const data = await invoke<{ songs: Track[]; cacheFailed: boolean }>(
-        "refresh_library",
+        "refresh_library", {active:song?.id || null},
       );
       if (owner !== profile || session !== media) return;
       const returning = offline;
@@ -1741,6 +1857,8 @@
       extendQueue(added);
       addedSongs = returning ? 0 : added.size;
       lastSync = new Date();
+      await checkOffline();
+      scheduleDownloads();
       if (data.cacheFailed)
         syncError =
           "Library refreshed, but the local cache could not be updated.";
@@ -1768,6 +1886,13 @@
     automatic = next.read("autoLyrics") === true;
     prepareLyrics = next.read("prepareLyrics") === true;
     prepareMood = next.read("prepareMood") === true;
+    const downloads = next.read("offline:automatic");
+    updateSongs = downloads?.updateSongs !== false;
+    updateDetails = downloads?.updateDetails !== false;
+    removeDeleted = downloads?.removeDeleted === true;
+    mirrorAudio = downloads?.mirrorAudio === true;
+    mirrorDetails = downloads?.mirrorDetails === true;
+    idleDownloads = downloads?.idleDownloads === true;
     queueSearch = next.read("offline:search") === true;
     queueAnalysis = next.read("offline:analysis") === true;
     prepared = undefined;
@@ -2360,7 +2485,9 @@
     pos = i;
     queuePage = Math.floor(i / queueSize) + 1;
     audioNotice = "";
+    const previousId = song.id;
     song = queue[i];
+    if (syncReport?.deferred && previousId !== song.id) void checkOffline();
     clearTimeout(moodTimer);
     moodTimer = 0;
     queuedMood = -1;
@@ -2543,6 +2670,8 @@
       scheduleSync();
       await tick();
       if (queue !== library) extendQueue();
+      await checkOffline();
+      scheduleDownloads();
       go("Library");
       error =
         data.warning ||
@@ -2996,6 +3125,7 @@
       cleanupDesktop?.();
       clearInterval(weekClock);
       clearTimeout(syncTimer);
+      clearTimeout(autoDownloadTimer);
       document.removeEventListener("visibilitychange", catchUpSync);
       clearInterval(reporter);
       planDownloads("", []);
@@ -3358,12 +3488,12 @@
                 <div class="queueDownload">
                   {#if downloadingQueue}
                     <progress aria-label="Queue download" max={downloadTotal} value={downloadReady}></progress>
-                    <small>{downloadPhase} {downloadReady} / {downloadTotal}</small>
+                    <small>{autoRunning ? "Auto · " : ""}{downloadPhase} {downloadReady} / {downloadTotal}</small>
                     <button disabled={stoppingQueue} onclick={() => (stoppingQueue = true)}>
                       {stoppingQueue ? "Stopping…" : "Stop"}
                     </button>
                   {:else}
-                    <button onclick={downloadQueue} title="Save all songs in this queue for offline playback">
+                    <button onclick={() => downloadQueue()} title="Save all songs in this queue for offline playback">
                       <Icon name="download" size={16} /> Download queue
                     </button>
                     {#if downloadNote}<small role="status">{downloadNote}</small>{/if}
@@ -3816,8 +3946,86 @@
                 </div>
               {/if}
               {#if !offline}
-                <AudioCache {library} locked={downloadingQueue} />
+                <AudioCache {library} locked={downloadingQueue} changed={() => void checkOffline()} />
                 {#if profile && media}
+                  <div class="appearance">
+                    <h2><Icon name="download" size={19} /> Offline downloads</h2>
+                    <label>
+                      <input type="checkbox" checked={mirrorAudio} onchange={e => {
+                        mirrorAudio = e.currentTarget.checked;
+                        saveDownloads();
+                      }} />
+                      Automatically download new songs
+                    </label>
+                    <p class="hint">Save all missing songs in your library when enabled, at startup and after each library refresh. Uses the Audio cache limit above.</p>
+                    <label>
+                      <input type="checkbox" checked={mirrorDetails} onchange={e => {
+                        mirrorDetails = e.currentTarget.checked;
+                        saveDownloads();
+                      }} />
+                      Automatically download missing details
+                    </label>
+                    <p class="hint">Check saved songs for artwork, lyrics, emotion tags and enabled Bridge readings. This works independently of automatic audio downloads.</p>
+                    <label>
+                      <input type="checkbox" checked={idleDownloads} onchange={e => {
+                        idleDownloads = e.currentTarget.checked;
+                        saveDownloads();
+                      }} />
+                      Download only when idle
+                    </label>
+                    <p class="hint">Automatic downloads wait for five minutes without input. Manual queue downloads always start immediately.</p>
+                    <label>
+                      <input type="checkbox" checked={updateSongs} onchange={e => {
+                        updateSongs = e.currentTarget.checked;
+                        saveDownloads();
+                      }} />
+                      Automatically update modified songs
+                    </label>
+                    <p class="hint">Keep the previous download until its replacement is saved. Updates use the same storage limit.</p>
+                    <label>
+                      <input type="checkbox" checked={updateDetails} onchange={e => {
+                        updateDetails = e.currentTarget.checked;
+                        saveDownloads();
+                      }} />
+                      Automatically refresh changed metadata
+                    </label>
+                    <p class="hint">Refresh artwork, server lyrics and emotion tags when Navidrome reports a change. Local edits take priority.</p>
+                    <label>
+                      <input type="checkbox" checked={removeDeleted} onchange={e => {
+                        removeDeleted = e.currentTarget.checked;
+                        saveDownloads();
+                        if (!removeDeleted) void checkOffline([], 0, true);
+                      }} />
+                      Remove songs deleted from Navidrome
+                    </label>
+                    <p class="hint">After seven days missing, a successful sync removes the local copy. Returning songs and turning this off cancel scheduled removals. History and personal edits stay on this device.</p>
+                    <div class="offlineReport">
+                      <strong>Sync status</strong>
+                      {#if statusIssue}<p role="alert">{statusIssue}</p>{/if}
+                      {#if syncReport}
+                        <p class="hint">Last library sync · {syncReport.scanned ? new Date(syncReport.scanned * 1000).toLocaleString() : "Waiting for sync"}</p>
+                        <dl>
+                          <div><dt>Downloaded</dt><dd>{syncReport.downloaded.toLocaleString()}</dd></div>
+                          <div><dt>Pending updates</dt><dd>{new Set([...syncReport.updates, ...syncReport.details]).size}</dd></div>
+                          <div><dt>In grace period</dt><dd>{syncReport.waiting}</dd></div>
+                          <div><dt>Removed</dt><dd>{syncReport.removed}</dd></div>
+                          <div><dt>Space reclaimed</dt><dd>{(syncReport.reclaimed / 1e6).toFixed(1)} MB</dd></div>
+                        </dl>
+                      {/if}
+                    </div>
+                    {#if autoRunning}
+                      <div class="queueDownload">
+                        <progress aria-label="Automatic downloads" max={downloadTotal} value={downloadReady}></progress>
+                        <small>{downloadPhase} {downloadReady} / {downloadTotal}</small>
+                        <button disabled={stoppingQueue} onclick={() => (stoppingQueue = true)}>
+                          {stoppingQueue ? "Stopping…" : "Stop"}
+                        </button>
+                      </div>
+                    {:else if autoStatus}
+                      <p class="hint" role="status">{autoStatus}</p>
+                    {/if}
+
+                  </div>
                   <div class="appearance">
                     <h2><Icon name="download" size={19} /> Queue downloads</h2>
                     <p class="hint">Download queue saves artwork, Navidrome lyrics and emotion tags. Run it again to fill gaps without downloading saved audio. Enable Furigana and its Bridge sync to include available readings.</p>

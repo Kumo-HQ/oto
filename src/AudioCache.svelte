@@ -5,6 +5,7 @@
   import type { Track } from "./music";
   export let library: Track[];
   export let locked = false;
+  export let changed = () => {};
   type Stats = {
     pinned?: number;
     pinnedBytes?: number;
@@ -47,6 +48,7 @@
         clear,
       });
       if (!editing) limit = stats.limit;
+      if (clear || value !== undefined) changed();
       warning = clear && stats.bytes ? "Some files are still in use." : "";
     } catch (e) {
       warning = String(e);
