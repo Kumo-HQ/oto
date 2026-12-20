@@ -365,7 +365,6 @@
   }
 
   function prepareNext() {
-    if (offline) return;
     const owner = profile;
     if (
       !owner ||
@@ -388,6 +387,7 @@
       checkedLyrics = id;
       if (
         !owner.docs["lyrics:" + id] &&
+        !owner.docs["lyrics:remote:" + id] &&
         !owner.read("lyrics:rejected:" + id) &&
         !miss(track)
       ) {
@@ -396,7 +396,7 @@
           prepareLyrics &&
           automatic &&
           (song.id === id || (playing && upcoming()?.id === id));
-        void invoke<any[]>("lyrics", { id })
+        void (offline ? Promise.resolve([]) : invoke<any[]>("lyrics", { id }))
           .then((result) => {
             if (
               !active() ||
@@ -433,7 +433,7 @@
     ) {
       checkedMood = id;
       working = id;
-      void lookupMoods(track)
+      void (offline ? Promise.resolve(track.moods ?? []) : lookupMoods(track))
         .then((remote) => {
           if (
             owner !== profile ||
@@ -449,7 +449,7 @@
             return;
           }
           if (!moods[id]?.analysis && !hasServerEmotions(track.moods))
-            return invoke<Analysis>("analyze_emotion", { id, guard });
+            return invoke<Analysis>("analyze_emotion", { id, guard, cachedOnly: offline });
         })
         .then((analysis) => {
           if (!analysis) return;
@@ -601,7 +601,11 @@
     const state = kind === "edited" ? "Local changes" : "Local only";
     recordSync({ state });
     owner?.save({ ["lyrics:origin:" + id]: JSON.stringify(kind) });
-    if (offline || !media || !owner || !uploads[kind]) return;
+    if (!media || !owner || !uploads[kind]) return;
+    if (offline) {
+      pendingUpload = true;
+      return;
+    }
     sync = { state: "Uploading…" };
     void publishAutomatically({
       kind,
@@ -657,8 +661,19 @@
     profile?.save({ autoLyrics: JSON.stringify(automatic) });
     if (automatic) void autoFind();
   }
+  let lyricRetry = 0, lyricFailures = 0;
+  function retryLyrics() {
+    if (!lyricRetry) return;
+    clearTimeout(lyricRetry);
+    lyricRetry = 0;
+    attempted = -1;
+    void autoFind();
+  }
+  function connectionRestored() {
+    retryLyrics();
+    if (offline && !manualCache && media && !busy) void syncLibrary();
+  }
   async function autoFind() {
-    if (offline) return;
     const version = revision;
     if (
       rejected ||
@@ -691,7 +706,15 @@
         return;
       useLyrics(best.syncedLyrics?.trim() || best.plainLyrics || "");
     } catch {
-      if (version === revision) searchJob = undefined;
+      if (version === revision) {
+        searchJob = undefined;
+        // Provider outages are not negative matches. Keep the normal rate limiter.
+        if (automatic && !rejected && !source.trim()) {
+          clearTimeout(lyricRetry);
+          const delay = [30000, 90000, 300000][Math.min(lyricFailures++, 2)];
+          lyricRetry = window.setTimeout(retryLyrics, delay);
+        }
+      }
     } finally {
       if (version === revision) finding = false;
     }
@@ -730,6 +753,7 @@
     apiKey = false,
     remember = true,
     retry = false,
+    manualCache = false,
     offline = false,
     media = "",
     scope = "demo:",
@@ -889,7 +913,7 @@
     available &&
     autoMood &&
     media &&
-    moodChecked === revision &&
+    (offline || moodChecked === revision) &&
     !hasServerEmotions(song.moods) &&
     !moods[song.id]?.analysis &&
     (queuedMood === revision || (playing && attemptMood !== revision));
@@ -1010,12 +1034,11 @@
     profile?.save({ ["emotion:" + id]: JSON.stringify(m) });
   }
   function scheduleMood(delay = 3200) {
-    if (offline) return;
     if (
       !available ||
       !autoMood ||
       !media ||
-      moodChecked !== revision ||
+      (!offline && moodChecked !== revision) ||
       hasServerEmotions(song.moods) ||
       moods[song.id]?.analysis
     ) {
@@ -1046,7 +1069,7 @@
       !profile ||
       (!manual &&
         (!autoMood ||
-          moodChecked !== revision ||
+          (!offline && moodChecked !== revision) ||
           hasServerEmotions(song.moods) ||
           queuedMood !== revision ||
           moods[song.id]?.analysis))
@@ -1066,6 +1089,7 @@
       const analysis = await invoke<Analysis>("analyze_emotion", {
         id,
         guard: !manual && guard,
+        cachedOnly: offline,
       });
       if (owner === profile) {
         saveMood(id, { ...moods[id], analysis });
@@ -1514,9 +1538,9 @@
   }
   function scheduleSync() {
     clearTimeout(syncTimer);
-    nextRefresh = media && !offline && syncMinutes ? Date.now() + syncMinutes * 60000 : 0;
-    if (nextRefresh)
-      syncTimer = window.setTimeout(syncLibrary, syncMinutes * 60000);
+    const delay = offline ? (manualCache ? 0 : 60000) : syncMinutes * 60000;
+    nextRefresh = media && delay ? Date.now() + delay : 0;
+    if (nextRefresh) syncTimer = window.setTimeout(syncLibrary, delay);
   }
   function setSyncMinutes(value: string) {
     syncMinutes = refreshMinutes(Number(value));
@@ -1773,11 +1797,14 @@
     try {
       const tracks = await invoke<Track[]>("offline_library");
       checkpoint();
+      manualCache = true;
       offline = true;
       scheduleDownloads();
       scheduleSync();
       savedQueue = undefined;
       clearTimeout(moodTimer);
+      moodTimer = 0;
+      queuedMood = -1;
       prepared = undefined;
       addOfflineMoods(profile, tracks);
       library = tracks;
@@ -1788,6 +1815,7 @@
         queue = queue.filter(t => ids.has(t.id)).map(local);
         original = original.filter(t => ids.has(t.id)).map(local);
         song = local(song);
+        scheduleMood();
         if (!source && !rejected) loadLyrics(revision);
         pos = queue.findIndex(t => t.id === song.id);
         queuePage = Math.floor(pos / queueSize) + 1;
@@ -1828,6 +1856,10 @@
       const returning = offline;
       offline = false;
       if (returning) {
+        manualCache = false;
+        if (!reviewing && !rejected && !source.trim() && !finding) loadLyrics(revision);
+        else if (pendingUpload) publishOnPlayback();
+        if (playing) void checkPlaybackMoods();
         savedQueue = undefined;
         // Preserve the current playback position while restoring the online order.
         const saved = owner.read("order");
@@ -2196,6 +2228,8 @@
   }
   const streamFailure =
     "Audio unavailable. Press Play to retry from this position.";
+  const offlineFailure =
+    "Offline playback stopped. Press Play to retry from this position.";
   let wantPlayback = false,
     retries = 0,
     retryTimer = 0,
@@ -2238,16 +2272,16 @@
         ? ["error", "abort", "network", "decode", "source"][code] || reason
         : reason,
     );
-    if (media && !retries && audio.error?.code === 3)
-      void invoke("invalidate_audio", { id: song.id }).catch(() => {});
-    if (offline || !media || retries >= 4) {
+    // A WebView decoder error can be transient. Never delete a download
+    // in response to a media event (which may even belong to the last song).
+    if (!media || retries >= 4) {
       logPlayback("failed");
       pausePlayback();
-      error = offline ? "Cached audio unavailable. Reconnect in Settings." : streamFailure;
+      error = offline ? offlineFailure : streamFailure;
       return;
     }
-    const delay = [1000, 2500, 5000, 10000][retries++];
-    retryMessage = "Reconnecting audio… " + retries + " of 4";
+    const delay = (offline ? [250, 750, 1500, 3000] : [1000, 2500, 5000, 10000])[retries++];
+    retryMessage = (offline ? "Retrying local playback… " : "Reconnecting audio… ") + retries + " of 4";
     retryTimer = window.setTimeout(() => {
       retryTimer = 0;
       if (!wantPlayback) return;
@@ -2261,13 +2295,17 @@
       audio.onloadedmetadata = null;
       if (position > 0) seek(position);
     };
+    // Open a fresh loopback request even if the WebView cached a failure.
+    if (media)
+      audio.src = media + "/audio/" + encodeURIComponent(song.id) + "?retry=" + Date.now();
     audio.load();
   }
   async function play() {
     if (retryTimer) return;
-    if (!wantPlayback && (audio.error || error === streamFailure))
+    const failed = error === streamFailure || error === offlineFailure;
+    if (!wantPlayback && (audio.error || failed))
       resumeStream();
-    if (error === streamFailure) error = "";
+    if (failed) error = "";
     wantPlayback = true;
     const epoch = playbackEpoch;
     watchBuffer();
@@ -2507,6 +2545,8 @@
     audio.preload = seconds ? "metadata" : "none";
     checkpoint();
     finding = false;
+    clearTimeout(lyricRetry);
+    lyricRetry = lyricFailures = 0;
     progress = 0;
     lastPosition = NaN;
     checkedLyrics = checkedMood = "";
@@ -2537,7 +2577,8 @@
 
     const saved = profile?.docs["lyrics:" + song.id] ?? null;
     reviewing = showTags = false;
-    source = saved ?? (media ? "" : sample);
+    const cached = profile?.docs["lyrics:remote:" + song.id] || "";
+    source = saved || (media ? cached : sample);
     const epoch = ++syncEpoch;
     const localState: Status = profile?.read("lyrics:issue:" + song.id) ?? {
       state:
@@ -2548,7 +2589,7 @@
     sync = { state: media ? "Checking…" : "No lyrics" };
     if (offline) {
       pendingLyrics = false;
-      source = saved ?? profile?.docs["lyrics:remote:" + song.id] ?? "";
+      if (!source.trim()) void autoFind();
       sync = saved ? localState : { state: source ? "Local only" : "No lyrics" };
       return;
     }
@@ -2579,10 +2620,10 @@
             return;
           }
           if (!result?.length) {
-            sync = { state: "No lyrics" };
+            sync = { state: cached ? "Local only" : "No lyrics" };
             return;
           }
-          source = serverLyrics(result);
+          source = serverLyrics(result) || cached;
           if (source.trim()) profile?.save({ ["lyrics:remote:" + song.id]: source });
           sync = confirmed(result, parseLyrics(source))
             ? { state: "Verified in Navidrome" }
@@ -2657,6 +2698,7 @@
       await profile?.flush();
       scope = JSON.stringify([url, user]) + ":";
       const next = await new Profile(scope, (m) => (storageWarning = m)).open();
+      manualCache = false;
       offline = !!data.offline;
       media = data.media;
       syncMinutes = refreshMinutes(next.read("libraryInterval"));
@@ -3099,6 +3141,7 @@
           scheduleMood();
         })
         .catch(() => {});
+    window.addEventListener("online", connectionRestored);
     document.addEventListener("visibilitychange", catchUpSync);
     const cleanupDesktop = setupDesktop();
     const weekClock = window.setInterval(() => {
@@ -3126,6 +3169,8 @@
       clearInterval(weekClock);
       clearTimeout(syncTimer);
       clearTimeout(autoDownloadTimer);
+      clearTimeout(lyricRetry);
+      window.removeEventListener("online", connectionRestored);
       document.removeEventListener("visibilitychange", catchUpSync);
       clearInterval(reporter);
       planDownloads("", []);
@@ -3193,7 +3238,7 @@
   bind:this={audio}
   crossorigin="anonymous"
   ontimeupdate={() => {
-    if (!audio.onloadedmetadata && audio.readyState >= 1 && !audio.seeking) {
+    if (!retryTimer && !audio.error && !audio.onloadedmetadata && audio.readyState >= 1 && !audio.seeking) {
       time = audio.currentTime;
       const stamp = profile?.recent[song.id];
       profile?.sample(time, audio.duration || song.duration);
@@ -3888,7 +3933,7 @@
                     />
                   </label>
                   <button disabled={busy || syncingLibrary || updating || downloadingQueue} onclick={useCachedSongs}>
-                    <Icon name="download" size={17} /> Work offline
+                    <Icon name="download" size={17} /> Use cached audio
                   </button>
                   {/if}
                   <button
@@ -3904,7 +3949,7 @@
                   {syncError ||
                     (syncingLibrary
                       ? "Checking Navidrome for new songs…"
-                      : offline ? "Playing cached audio only. Reconnect to restore the full library." : "Last synced " +
+                      : offline ? (manualCache ? "Using cached audio. Enabled online lyric searches still run." : "Playing downloads while Oto retries Navidrome. Enabled lyric searches still run.") : "Last synced " +
                         lastSync?.toLocaleString() +
                         " · " +
                         library.length +

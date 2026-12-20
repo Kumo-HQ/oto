@@ -101,7 +101,9 @@ pub async fn analyze_emotion(
     {
         return Err("System busy".into());
     }
-    let data = if cached_only.unwrap_or(false) {
+    let data = if cached_only.unwrap_or(false)
+        || session.offline.load(std::sync::atomic::Ordering::Acquire)
+    {
         super::audio_cache::Target::new(&state, &session, &id)
             .ok_or("Enable audio caching first")?.recording().await?
     } else {

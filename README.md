@@ -79,7 +79,7 @@ Oto downloads complete MP3s up to 64 MiB independently of the player. Playback u
 
 ### Offline playback
 
-Save your login and play music with the audio cache on. If Navidrome is unreachable on the next launch, Oto opens the saved account's playable tracks. To try this while connected, choose **Settings → Connection → Work offline**. The header shows the offline song count. Choose **Reconnect** in the same section to restore the full library without stopping the current track.
+Save your login and play music with the audio cache on. If Navidrome is unreachable on the next launch, Oto opens the saved account's playable tracks. To try this while connected, choose **Settings → Connection → Use cached audio**. The header shows the offline song count. Choose **Reconnect** in the same section to restore the full library without stopping the current track.
 
 Choose **Now Playing → Download queue** to save every track across all queue pages. Oto protects existing copies and downloads missing songs one at a time. Stop finishes the current transfer. Click Download queue again to pick up missing songs. If the queue exceeds your limit, raise it in **Settings → Audio cache** and retry.
 
@@ -101,7 +101,7 @@ The app must be running. Use **Settings → Connection → Refresh library** to 
 
 **Settings → Queue downloads** offers two optional steps, both off by default. Search online for missing lyrics using the normal provider limits, or run the installed emotion analyzer on saved MP3s. The queue job does not upload changes. Stop takes effect between requests. Clearing the audio cache also removes downloaded artwork. Lyrics, readings and tags stay in your local profile.
 
-Offline playback uses complete cached MP3s on this device. Queue downloads are protected from automatic eviction. Other cached tracks can be evicted as the cache fills. Clearing it removes offline audio. Local lyrics and previously saved tags work without a connection. Missing artwork and lyrics remain unavailable until downloaded. An invalid login does not trigger automatic fallback.
+Offline playback uses complete cached MP3s on this device. Queue downloads are protected from automatic eviction. Other cached tracks can be evicted as the cache fills. Clearing it removes offline audio. Local lyrics and previously saved tags work without a connection. Oto checks saved lyrics first. When automatic lyrics are enabled, Oto can still search LRCLIB while using cached audio. Failed searches retry after connectivity returns. The installed emotion analyzer can run locally. If startup falls back to cached audio, Oto automatically retries Navidrome every minute. Choosing **Use cached audio** keeps Navidrome disconnected until you choose **Reconnect**. An invalid login does not trigger automatic fallback.
 
 ### Stream recovery
 
