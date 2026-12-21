@@ -304,6 +304,12 @@ Trim an intro or outro from the current MP3 and keep the same filename in Navidr
 2. Choose **Play selection** to hear the kept audio or **Play ending** to check the ending. The waveform fills as you listen. MP3 cuts snap to audio frames.
 3. Check the lyric lane and timestamp list. In the example above, keeping **00:03 to 00:19** produces a 16-second clip. The first retained line moves from **00:04 to 00:01**. Lines starting before the selection or at or beyond its end are removed.
 
+### Save audio and lyrics independently
+
+In **Save audio**, choose **Audio only** to leave both local and server lyrics unchanged. Use this if you already adjusted the lyrics or plan to edit them later. Oto selects it automatically when you rejected the lyrics or no lines start inside the cut.
+
+Choose **Crop and shift lyrics with audio** to move matching lines with the cut. **Back up and remove lyrics** removes the matching server LRC for all listeners and leaves lyrics hidden for this song on this PC. The Bridge keeps the MP3 and LRC backup for restoration. Independent edits with an existing server LRC require Oto Bridge 0.6.1 or later.
+
 ### Library requests for local agents
 
 Use the authenticated controller above. Send {"action":"searchLibrary","kind":"artist","query":"Kai"} to search the loaded profile. Kinds include auto, artist, album, song, lyrics, mood and library. The library kind needs no query. An optional artist narrows a song or album. By default, Oto returns up to ten ranked matches with IDs and counts. For local speech matching, send `{"action":"searchLibrary","kind":"artist","listAll":true}` without a query to list all artists. This also works for `album` and `song`. Lyrics are searched locally in saved text and are omitted from the search response.

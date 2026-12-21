@@ -28,12 +28,14 @@
       words: string,
       length: number,
       msg: string,
+      mode: "replace" | "preserve" | "reject",
     ) => void;
   type Review = {
     path: string;
     target: string;
     version: string;
     canRestore: boolean;
+    lyricModes?: string[];
     lyrics: string | null;
   };
   let start = 0,
@@ -56,7 +58,11 @@
   $: local = timed ? lrc(lyrics) : "";
   $: cues = review?.lyrics ? parseLyrics(review.lyrics) : timed ? lyrics : [];
   $: kept = cues.filter((l) => l.time >= start && l.time < end);
-  $: blocked = !!cues.length && !kept.length;
+  let mode: "preserve" | "shift" | "detach" = "preserve";
+  $: noOverlap = !!cues.length && !kept.length;
+  $: unsupported = !!review && review.lyrics != null && mode !== "shift" &&
+    !review.lyricModes?.includes(mode);
+  $: rejected = profile?.read("lyrics:rejected:" + song.id) === true;
   let modal: HTMLDialogElement;
   $: trimHint =
     !Number.isFinite(duration) || duration <= 0
@@ -65,9 +71,7 @@
         ? "Keep at least one second between Start and End."
         : !valid
           ? "The whole song is selected. To cut an intro, seek to the first part you want to keep and click Set here beside Start."
-          : blocked
-            ? "No timed lyrics fall inside this cut. Adjust Start or End to keep at least one lyric line."
-            : "";
+          : "";
   $: reason = !connected
     ? "Connect to Navidrome to save. You can still play the selection."
     : locked
@@ -148,6 +152,9 @@
         edit: { action: "inspect", path },
       });
       review = { ...info, path, target };
+      const lines = info.lyrics ? parseLyrics(info.lyrics) : timed ? lyrics : [];
+      mode = !rejected && lines.some(l => l.time >= start && l.time < end)
+        ? "shift" : "preserve";
     } catch (e) {
       message = String(e);
     } finally {
@@ -161,7 +168,7 @@
       !profile ||
       busy ||
       locked ||
-      (action === "trim" && (!valid || blocked))
+      (action === "trim" && (!valid || unsupported || (mode === "shift" && !kept.length)))
     )
       return;
     const { version, target, path } = review,
@@ -175,7 +182,7 @@
     pause();
     busy = true;
     message = "";
-    if (!restore) owner.save({ [key]: JSON.stringify({ original, duration }) });
+    if (!restore) owner.save({ [key]: JSON.stringify({ original, duration, rejected, preserve: mode === "preserve" }) });
     try {
       const result = await invoke<{
         previous: string;
@@ -192,7 +199,8 @@
             : {
                 startMs: Math.round(start * 1000),
                 endMs: Math.round(end * 1000),
-                lyrics: local || null,
+                lyrics: mode === "shift" ? local || null : null,
+                ...(mode !== "shift" && review.lyrics != null ? { lyricMode: mode } : {}),
               }),
         },
       });
@@ -205,11 +213,14 @@
         owner,
         restore
           ? saved?.original || result.lyrics || ""
-          : (result.lyrics ?? original),
+          : mode === "detach" ? "" : (result.lyrics ?? original),
         restore ? saved?.duration || 0 : length,
         restore
           ? "Original files restored. Allow Navidrome to rescan."
           : "Trim saved with a backup. Allow Navidrome to rescan.",
+        restore
+          ? saved?.preserve ? "preserve" : saved?.rejected ? "reject" : "replace"
+          : mode === "preserve" ? "preserve" : mode === "detach" ? "reject" : "replace",
       );
     } catch (e) {
       message = String(e);
@@ -380,7 +391,7 @@
             </small>{l.text}
           </div>{/each}
       </div>
-      {#if blocked}<p>Select at least one lyric line to keep.</p>{/if}
+      {#if noOverlap}<p>No lines in this selection. You can still save audio only.</p>{/if}
     {:else}<p class="hint">
         No timed lyrics. Plain text cannot be trimmed automatically.
       </p>{/if}
@@ -411,25 +422,42 @@
           <span>Keep <b>{stamp(start)} – {stamp(end)}</b></span>
           <span>New length <b>{stamp(end - start)}</b></span>
           <span>
-            Lyrics kept <b>
-              {cues.length
+            Lyrics <b>
+              {mode === "preserve" ? "Unchanged" : mode === "detach" ? "Removed" : cues.length
                 ? kept.length + " / " + cues.length
                 : "No synced lines"}
             </b>
           </span>
         </div>
-        {#if review.lyrics && review.lyrics.trim() !== local.trim()}
+        <fieldset disabled={busy}>
+          <legend>Lyrics</legend>
+          <label><input type="radio" bind:group={mode} value="preserve" />Audio only · leave lyrics unchanged</label>
+          {#if kept.length && !rejected}
+            <label><input type="radio" bind:group={mode} value="shift" />Crop and shift lyrics with audio</label>
+          {/if}
+          {#if review.lyrics != null || lyrics.length}
+            <label><input type="radio" bind:group={mode} value="detach" />Back up and remove lyrics</label>
+          {/if}
+        </fieldset>
+        {#if unsupported}
+          <p role="alert">Update Oto Bridge to 0.6.1 or later to save audio independently of server lyrics.</p>
+        {:else if mode === "preserve"}
+          <p>{rejected ? "Lyrics stay hidden on this PC. Any server lyrics remain in place." : "Keep the current timing. You can edit it separately in Lyrics Studio."}</p>
+        {:else if mode === "detach"}
+          <p>The trimmed recording will have no matching LRC for anyone on this server. Automatic lyrics will stay off for this song on this PC.</p>
+        {/if}
+        {#if mode === "shift" && review.lyrics && review.lyrics.trim() !== local.trim()}
           <p>
             The server lyrics differ from this PC. Saving uses the server
             version and replaces your local lyrics.
           </p>
         {/if}
-        {#if cues.length && kept.length}
+        {#if mode === "shift" && kept.length}
           <p>First line at {stamp(kept[0].time - start)} · {kept[0].text}</p>
         {/if}
         <p>
           Oto Bridge will back up the original MP3 and any matching LRC file,
-          then replace them for everyone using this library.
+          then replace the recording for everyone using this library.
         </p>
         {#if reason}<p role="alert">{reason}</p>{/if}
       {/if}
@@ -447,7 +475,7 @@
       {#if review && (action === "trim" || review.canRestore)}
         <button
           class="gold"
-          disabled={busy || locked || (action === "trim" && !!reason)}
+          disabled={busy || locked || (action === "trim" && (!!reason || unsupported))}
           onclick={publish}
         >
           {action === "restore" ? "Confirm restore" : "Back up and replace"}
@@ -480,6 +508,10 @@
     color: #e5c5c9;
     margin: 12px 0;
   }
+  dialog fieldset { border: 1px solid #64424f; border-radius: 10px; margin: 14px 0; padding: 6px 14px; }
+  dialog legend { color: #ffc477; padding: 0 6px; }
+  dialog label { display: flex; align-items: center; gap: 9px; padding: 6px 0; cursor: pointer; }
+  dialog input[type="radio"] { accent-color: #ffb558; width: 16px; height: 16px; }
   dialog .path {
     font-size: 13px;
   }

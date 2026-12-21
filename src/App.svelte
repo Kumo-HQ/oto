@@ -2490,8 +2490,11 @@
     words: string,
     durationAfter: number,
     message: string,
+    mode: "replace" | "preserve" | "reject",
   ) {
-    owner.save({
+    if (mode !== "preserve") owner.save({
+      ["lyrics:rejected:" + id]: JSON.stringify(mode === "reject"),
+      ["lyrics:remote:" + id]: mode === "reject" ? "" : words,
       ["lyrics:" + id]: words,
       ["lyrics:timing:" + id]: "0",
       ["lyrics:cuts:" + id]: "{}",
