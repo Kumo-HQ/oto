@@ -23,6 +23,7 @@ if ! test -f uv.whl || ! verify; then
 fi
 unzip -p uv.whl uv-0.9.5.data/scripts/uv > uv
 chmod 700 uv
+if [ "${OTO_TOOLS_ONLY:-}" = 1 ]; then exit 0; fi
 echo 'Installing private Python runtime'
 ./uv venv --python 3.11 --allow-existing env
 echo 'Installing audio and analysis libraries'

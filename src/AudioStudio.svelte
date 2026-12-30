@@ -142,7 +142,7 @@
       );
       if (!cfg) throw Error("Connect Oto Bridge in Settings first.");
       const target = JSON.stringify([cfg.url, cfg.prefix]);
-      const path = await invoke<string>("bridge_resolve", { id: song.id });
+      const path = await invoke<string>("bridge_resolve", { id: song.id, expectedSeconds: kind === "trim" ? duration : null });
       if (!path || !path.toLowerCase().endsWith(".mp3"))
         throw Error(
           "No unique MP3 match. Check the recording and allow Navidrome to rescan.",
@@ -207,6 +207,9 @@
       const saved = restore
         ? owner.read("lyrics:audioBackup:" + id + ":" + result.version)
         : null;
+      // Never leave the original interval selected after a successful write.
+      start = tail = 0;
+      review = undefined;
       modal.close();
       onChanged(
         id,

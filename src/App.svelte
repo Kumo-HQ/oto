@@ -2048,10 +2048,15 @@
     profile?.anchor(target);
     checkpoint();
   }
-  $: duration =
-    song && audio && time >= 0 && Number.isFinite(audio.duration)
-      ? audio.duration
-      : song.duration || 0;
+  // Media element properties are not reactive. A paused reload may never
+  // advance currentTime, so listen for duration updates independently.
+  let measuredDuration = 0;
+  const editedAudio = new Map<string, number>();
+  function readDuration() {
+    measuredDuration = audio.readyState >= 1 && Number.isFinite(audio.duration)
+      ? audio.duration : 0;
+  }
+  $: duration = measuredDuration || song.duration || 0;
 
   let compact = localStorage.getItem("oto.sidebar") === "compact";
   function toggleSidebar() {
@@ -2506,7 +2511,11 @@
     });
     if (profile !== owner) return;
     const track = library.find((t) => t.id === id);
-    if (track && durationAfter > 0) track.duration = durationAfter;
+    editedAudio.set(id, Date.now());
+    if (durationAfter > 0) {
+      if (track) track.duration = durationAfter;
+      for (const item of queue) if (item.id === id) item.duration = durationAfter;
+    }
     try {
       await invoke("invalidate_audio", { id });
     } catch {
@@ -2536,7 +2545,10 @@
     levels = new Map();
     time = seconds;
     error = "";
-    audio.src = media ? media + "/audio/" + encodeURIComponent(song.id) : loop;
+    measuredDuration = 0;
+    const edit = editedAudio.get(song.id);
+    audio.src = media ? media + "/audio/" + encodeURIComponent(song.id) +
+      (edit ? "?edit=" + edit : "") : loop;
     audio.onloadedmetadata = seconds
       ? () => {
           audio.onloadedmetadata = null;
@@ -3240,6 +3252,7 @@
   preload="none"
   bind:this={audio}
   crossorigin="anonymous"
+  ondurationchange={readDuration}
   ontimeupdate={() => {
     if (!retryTimer && !audio.error && !audio.onloadedmetadata && audio.readyState >= 1 && !audio.seeking) {
       time = audio.currentTime;

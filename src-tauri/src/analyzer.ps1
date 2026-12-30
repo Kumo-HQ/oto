@@ -26,6 +26,7 @@ try {
     $entry=$archive.GetEntry('uv-0.9.5.data/scripts/uv.exe')
     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$uv,$true)
 } finally { $archive.Dispose() }
+if($env:OTO_TOOLS_ONLY -eq '1'){exit 0}
 Write-Output 'Installing private Python runtime'
 & $uv venv --python 3.11 --allow-existing env
 if($LASTEXITCODE){throw 'Python setup failed'}

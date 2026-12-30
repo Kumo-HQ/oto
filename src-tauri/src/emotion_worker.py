@@ -11,6 +11,7 @@ import tempfile
 
 root = Path.cwd() / "Music2Emotion"
 os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", OPENBLAS_NUM_THREADS="2")
+sys.path.insert(0, str(root.parent / "repair" / "packages"))
 sys.path.insert(0, str(root))
 
 if sys.platform == "darwin":

@@ -219,11 +219,22 @@ pub async fn bridge_resolve(
     app: tauri::AppHandle,
     state: tauri::State<'_, Server>,
     id: String,
+    expected_seconds: Option<f64>,
 ) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let s = session(&state)?;
     let c = read(&entry(&app, &s)?)?;
     let song = s.api("getSong", &[("id", &id)]).await?;
+    // Navidrome reports whole seconds. Reject a stale editor before
+    // resolving a second cut against an already shortened recording.
+    if let (Some(expected), Some(actual)) = (expected_seconds, song["song"]["duration"].as_f64()) {
+        if actual > 0.0 && (expected - actual).abs() > 1.5 {
+            return Err(format!(
+                "Navidrome reports {:.0} seconds but the editor shows {:.0}. This recording may already have been trimmed. Sync the library and reopen the song before cutting again.",
+                actual, expected
+            ));
+        }
+    }
     let size = song["song"]["size"]
         .as_u64()
         .filter(|n| *n > 0)

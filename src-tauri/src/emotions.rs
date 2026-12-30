@@ -135,6 +135,22 @@ pub async fn analyze_emotion(
     };
     tokio::task::spawn_blocking(move || {
         let _slot = slot;
+        let bootstrap = if cfg!(target_os = "macos") {
+            include_str!("analyzer.sh").replace("\r\n", "\n")
+        } else {
+            include_str!("analyzer.ps1").to_owned()
+        };
+        let status = quiet(Command::new(dir.join(PYTHON))
+            .args(["-I", "-c", include_str!("analyzer_check.py"),
+                   include_str!("analyzer-requirements.txt"), &bootstrap])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()))
+            .status().map_err(|_| "Cannot run analyzer dependency check.")?;
+        if !status.success() {
+            return Err("Analyzer repair failed. Check your connection and retry in five minutes. See repair/repair.log in the analyzer folder.".to_owned());
+        }
         let mut child = quiet(&mut Command::new(dir.join(PYTHON)))
             .args(["-I", "-X", "utf8", "-c", include_str!("emotion_worker.py")])
             .current_dir(dir)
